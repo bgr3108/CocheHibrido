@@ -23,6 +23,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.bgr3108.kilonom.stations.StationMapBounds
 import com.bgr3108.kilonom.stations.StationCoordinates
 import com.bgr3108.kilonom.stations.StationListItem
+import com.bgr3108.kilonom.stations.StationLocationAccess
+import com.bgr3108.kilonom.stations.StationLocationFix
 import com.bgr3108.kilonom.stations.StationSearchScope
 import com.bgr3108.kilonom.chargers.ChargerListItem
 import com.bgr3108.kilonom.viewmodel.ScopedMapBounds
@@ -56,6 +58,25 @@ class MapCameraRestorationTest {
     @Test fun chargerListMapFiltersAndDataPreserveUserCamera() = listAndData(charger = true)
     @Test fun explicitStationLocationRequestRecentresEvenAtTheSameCoordinates() = location(charger = false)
     @Test fun explicitChargerLocationRequestRecentresEvenAtTheSameCoordinates() = location(charger = true)
+    @Test fun stationDoesNotSaveAutomaticLocationCamera() = personalCamera(charger = false)
+    @Test fun chargerDoesNotSaveAutomaticLocationCamera() = personalCamera(charger = true)
+
+    private fun personalCamera(charger: Boolean) = runBlocking {
+        fixture(charger, nearby = true, protectPersonalCamera = true) { f, scenario ->
+            f.awaitIdle()
+            assertTrue(f.savedCameras().isEmpty())
+            gesture(scenario, zoom = false)
+            withTimeout(12.seconds) {
+                while (f.savedCameras().isEmpty()) delay(32.milliseconds)
+            }
+            val manual = f.camera()
+            assertNotEquals(ORIGIN.longitude, manual[1], 0.000001)
+            f.lastViewport.set(null)
+            scenario.recreate()
+            f.awaitIdle()
+            assertCamera(manual, f.camera())
+        }
+    }
 
     private fun recreation(charger: Boolean, nearby: Boolean = false) = runBlocking {
         fixture(charger, nearby) { f, scenario ->
@@ -135,9 +156,10 @@ class MapCameraRestorationTest {
     private suspend fun fixture(
         charger: Boolean,
         nearby: Boolean = false,
+        protectPersonalCamera: Boolean = false,
         test: suspend (Fixture, ActivityScenario<OperationTestActivity>) -> Unit
     ) {
-        val f = Fixture(charger).apply { if (nearby) scope = StationSearchScope.Nearby(ORIGIN) }
+        val f = Fixture(charger, protectPersonalCamera).apply { if (nearby) scope = StationSearchScope.Nearby(ORIGIN) }
         OperationTestActivity.content = { f.Content() }
         try {
             ActivityScenario.launch(OperationTestActivity::class.java).use { scenario ->
@@ -147,7 +169,7 @@ class MapCameraRestorationTest {
         } finally { OperationTestActivity.content = null }
     }
 
-    private class Fixture(val charger: Boolean) {
+    private class Fixture(val charger: Boolean, val protectPersonalCamera: Boolean) {
         var phase = "initial"
         var scope by mutableStateOf<StationSearchScope>(StationSearchScope.ManualZone("MADRID", null))
         var frame by mutableStateOf(ScopedMapBounds(scope, BOUNDS))
@@ -167,12 +189,15 @@ class MapCameraRestorationTest {
             MaterialTheme {
                 if (visible) holder.SaveableStateProvider(stationMapCameraScopeKey(scope)) {
                     val location = (scope as? StationSearchScope.Nearby)?.origin
+                    val fix = location?.takeIf { protectPersonalCamera }?.let {
+                        StationLocationFix(it, 20f, StationLocationAccess.PRECISE, 1)
+                    }
                     if (charger) ChargerMap(
                         if (dataRevision == 0) emptyList() else listOf(CHARGER.copy(maxPowerKw = dataRevision.toDouble())),
-                        location, frame.forScope(scope), scope is StationSearchScope.ManualZone, ::onViewport, {}, Modifier.fillMaxSize(), requestId)
+                        location, frame.forScope(scope), scope is StationSearchScope.ManualZone, ::onViewport, {}, Modifier.fillMaxSize(), requestId, fix)
                     else StationMap(
                         if (dataRevision == 0) emptyList() else listOf(STATION.copy(price = dataRevision.toDouble())),
-                        location, frame.forScope(scope), scope is StationSearchScope.ManualZone, ::onViewport, {}, Modifier.fillMaxSize(), requestId)
+                        location, frame.forScope(scope), scope is StationSearchScope.ManualZone, ::onViewport, {}, Modifier.fillMaxSize(), requestId, fix)
                 } else Text("Lista aislada")
             }
         }
@@ -181,9 +206,10 @@ class MapCameraRestorationTest {
             viewportCalls.incrementAndGet()
             lastChangedAt = SystemClock.elapsedRealtime()
         }
-        suspend fun camera(): List<Double> = withContext(Dispatchers.Main.immediate) {
-            cameras(registry.get()?.performSave()).single()
+        suspend fun savedCameras(): List<List<Double>> = withContext(Dispatchers.Main.immediate) {
+            cameras(registry.get()?.performSave())
         }
+        suspend fun camera(): List<Double> = savedCameras().single()
         suspend fun awaitCamera(predicate: (List<Double>) -> Boolean) {
             try {
                 withTimeout(25.seconds) {

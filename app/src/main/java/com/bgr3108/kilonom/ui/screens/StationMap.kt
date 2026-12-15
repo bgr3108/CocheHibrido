@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bgr3108.kilonom.stations.StationCoordinates
+import com.bgr3108.kilonom.stations.StationLocationAccess
+import com.bgr3108.kilonom.stations.StationLocationFix
 import com.bgr3108.kilonom.stations.StationListItem
 import com.bgr3108.kilonom.stations.StationMapBounds
 import com.bgr3108.kilonom.stations.stationsForMap
@@ -97,7 +99,8 @@ fun StationMap(
     onViewportChanged: (StationMapBounds) -> Unit,
     onStationSelected: (StationListItem) -> Unit,
     modifier: Modifier = Modifier,
-    locationRequestId: Long = 0
+    locationRequestId: Long = 0,
+    locationFix: StationLocationFix? = null
 ) {
     val preparation by produceState<StationMapPreparation>(
         initialValue = StationMapPreparation.Loading,
@@ -111,7 +114,7 @@ fun StationMap(
         StationMapPreparation.Failed -> Box(modifier, contentAlignment = Alignment.Center) {
             Text("No se ha podido cargar el mapa.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        is StationMapPreparation.Ready -> StationMapContent(
+        is StationMapPreparation.Ready -> StationMapSaveScope(locationFix != null) { cameraSelection -> StationMapContent(
             preparation = currentPreparation,
             currentLocation = currentLocation,
             initialBounds = initialBounds,
@@ -119,8 +122,10 @@ fun StationMap(
             onViewportChanged = onViewportChanged,
             onStationSelected = onStationSelected,
             modifier = modifier,
-            locationRequestId = locationRequestId
-        )
+            locationRequestId = locationRequestId,
+            locationFix = locationFix,
+            cameraSelection = cameraSelection
+        ) }
     }
 }
 
@@ -134,7 +139,9 @@ private fun StationMapContent(
     onViewportChanged: (StationMapBounds) -> Unit,
     onStationSelected: (StationListItem) -> Unit,
     modifier: Modifier,
-    locationRequestId: Long
+    locationRequestId: Long,
+    locationFix: StationLocationFix?,
+    cameraSelection: NearbyCameraSelection
 ) {
     val stationsById by rememberUpdatedState(preparation.stationsById)
     val updateViewport by rememberUpdatedState(onViewportChanged)
@@ -144,7 +151,7 @@ private fun StationMapContent(
     val locationGeoJson = currentLocation.toLocationGeoJson()
     val mapState = rememberMapState(
         baseStyle = BaseStyle.Uri(OPEN_FREE_MAP_STYLE_URL),
-        initialCameraPosition = StationMapDefaults.initialCamera
+        initialCameraPosition = cameraSelection.manualCamera ?: StationMapDefaults.initialCamera
     ) {
         val stationSource = rememberGeoJsonSource(
             data = GeoJsonData.JsonString(preparation.geoJson),
@@ -169,7 +176,7 @@ private fun StationMapContent(
             id = "station-cluster-counts",
             source = stationSource,
             filter = isCluster,
-            textField = Feature.get(CLUSTER_POINT_COUNT_PROPERTY).convertToString(),
+            textField = Feature[CLUSTER_POINT_COUNT_PROPERTY].convertToString(),
             // OpenFreeMap's Liberty style ships Noto Sans. MapLibre's generic default
             // font stack is not hosted by OpenFreeMap, so use the style's actual font.
             textFont = const(listOf("Noto Sans Regular")),
@@ -209,8 +216,9 @@ private fun StationMapContent(
         activeMapState = mapState
     }
     val waitingForInitialCamera by rememberStationMapCamera(
-        mapState, initialBounds, waitForInitialCamera, currentLocation, locationRequestId
+        mapState, initialBounds, waitForInitialCamera, currentLocation, locationRequestId, locationFix, cameraSelection
     )
+    RecordManualCamera(mapState, cameraSelection, locationFix != null)
     LaunchedEffect(mapState) {
         snapshotFlow {
             if (waitingForInitialCamera || mapState.isCameraMoving) null
@@ -348,15 +356,15 @@ private fun stationGeoJsonForMapStations(stations: List<StationListItem>): Strin
 /** Resolves a stable MITECO identifier from a rendered map feature, never from its list index. */
 internal fun stationIdFromFeatureProperties(properties: JsonObject?, featureId: JsonPrimitive?): String? =
     if (isClusterFeature(properties)) null
-    else properties?.get(STATION_ID_PROPERTY)?.jsonPrimitive?.contentOrNull ?: featureId?.contentOrNull
+    else properties?.let { it[STATION_ID_PROPERTY] }?.jsonPrimitive?.contentOrNull ?: featureId?.contentOrNull
 
 /** Cluster features expand the map; they deliberately never resolve to a station sheet. */
 internal fun isClusterFeature(properties: JsonObject?): Boolean =
-    properties?.get(CLUSTER_PROPERTY)?.jsonPrimitive?.contentOrNull == "true"
+    properties?.let { it[CLUSTER_PROPERTY] }?.jsonPrimitive?.contentOrNull == "true"
 
 /** The renderer supplies point_count for clustered GeoJSON features. */
 internal fun clusterPointCountLabel(properties: JsonObject?): String? =
-    properties?.get(CLUSTER_POINT_COUNT_PROPERTY)?.jsonPrimitive?.contentOrNull
+    properties?.let { it[CLUSTER_POINT_COUNT_PROPERTY] }?.jsonPrimitive?.contentOrNull
         ?.toIntOrNull()
         ?.takeIf { it > 0 }
         ?.toString()
@@ -366,10 +374,13 @@ internal fun clusterTargetZoom(currentZoom: Double): Double =
     (currentZoom + CLUSTER_ZOOM_INCREMENT).coerceAtMost(MAX_CLUSTER_ZOOM)
 
 /** The map recentres only after a one-shot location result is available. */
-internal fun userLocationCamera(location: StationCoordinates) =
+internal fun userLocationCamera(location: StationCoordinates): org.maplibre.compose.camera.CameraPosition =
+    userLocationCamera(location, null)
+
+internal fun userLocationCamera(location: StationCoordinates, fix: StationLocationFix?) =
     org.maplibre.compose.camera.CameraPosition(
         target = Position(longitude = location.longitude, latitude = location.latitude),
-        zoom = USER_LOCATION_ZOOM
+        zoom = locationCameraZoom(location, fix)
     )
 
 /** Converts MapLibre's continuous longitudes into Room-safe geographic bounds. */
@@ -444,6 +455,18 @@ private const val CLUSTER_ZOOM_INCREMENT = 2.0
 private const val MAX_CLUSTER_ZOOM = 18.0
 private val CLUSTER_ZOOM_ANIMATION_DURATION = 350.milliseconds
 private const val USER_LOCATION_ZOOM = 13.0
+
+/** Fit roughly four accuracy radii across a 320 dp reference viewport in Web Mercator. */
+internal fun locationCameraZoom(location: StationCoordinates, fix: StationLocationFix?): Double {
+    if (fix == null) return USER_LOCATION_ZOOM
+    val accuracy = fix.accuracyMeters?.toDouble()
+    // Unknown coarse accuracy must not use the precise street-level default.
+    val radius = if (fix.access == StationLocationAccess.APPROXIMATE) maxOf(accuracy ?: 2_000.0, 500.0)
+        else accuracy ?: 500.0
+    val circumferenceAtLatitude = 40_075_016.7 * kotlin.math.cos(Math.toRadians(location.latitude.coerceIn(-85.0, 85.0)))
+    return kotlin.math.log2(circumferenceAtLatitude * (320.0 / 512.0) / (radius * 4.0))
+        .coerceIn(4.4, USER_LOCATION_ZOOM)
+}
 
 /** Official MapLibre controls stay within the map, clear of the location action at bottom end. */
 internal val STATION_MAP_ATTRIBUTION_ALIGNMENT = Alignment.BottomStart

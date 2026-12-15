@@ -142,6 +142,7 @@ dependencies {
     implementation(libs.androidx.paging.compose)
     implementation(libs.androidx.compose.material.icons.extended)
     implementation(libs.androidx.appcompat)
+    implementation(libs.androidx.location.button)
 
     // Debug uses Google's official test identifiers; release identifiers are supplied locally.
     implementation(libs.google.mobile.ads)

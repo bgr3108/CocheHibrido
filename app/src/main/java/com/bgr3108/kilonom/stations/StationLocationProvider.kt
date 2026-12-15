@@ -22,9 +22,10 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 object StationLocationProvider {
-    fun hasPermission(context: Context): Boolean =
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    internal fun permissions(context: Context) = StationLocationPermissions(
+        coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED,
+        fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    )
 
     /**
      * Android does not expose a dedicated permanent-denial result. Once a request has been made,
@@ -32,9 +33,8 @@ object StationLocationProvider {
      */
     fun isPermissionPermanentlyDenied(context: Context, wasRequested: Boolean): Boolean {
         val activity = context.findActivity() ?: return false
-        return wasRequested && !hasPermission(context) &&
-            !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_COARSE_LOCATION) &&
-            !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_FINE_LOCATION)
+        return wasRequested && !permissions(context).coarse &&
+            !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_COARSE_LOCATION)
     }
 
     fun createAppLocationSettingsIntent(context: Context): Intent = Intent(
@@ -46,42 +46,44 @@ object StationLocationProvider {
      * Requests one current position only after an explicit user action. The result is intentionally
      * not persisted: it is used solely to sort and display approximate station distances.
      */
-    suspend fun requestCurrentLocation(context: Context): StationCoordinates? {
-        if (!hasPermission(context)) return null
+    internal suspend fun requestApproximate(context: Context): StationLocationFix? =
+        requestCurrentLocation(context, StationLocationAccess.APPROXIMATE)
+
+    /** Only the official API 37 button's accepted callback may call this entry point. */
+    internal suspend fun requestFromLocationButton(context: Context): StationLocationFix? =
+        requestCurrentLocation(context, StationLocationAccess.PRECISE)
+
+    private suspend fun requestCurrentLocation(context: Context, access: StationLocationAccess): StationLocationFix? {
+        fun allowed() = permissions(context).allows(access)
+        if (!allowed()) return null
         val manager = context.getSystemService(LocationManager::class.java) ?: return null
-        val fineGranted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        val freshLastKnown = lastKnownLocation(context, manager, fineGranted)
-        return resolveStationLocation(
-            freshLastKnown = freshLastKnown
-        ) {
-            val providers = locationProviderOrder(
-                hasFinePermission = fineGranted,
-                networkEnabled = manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER),
-                gpsEnabled = manager.isProviderEnabled(LocationManager.GPS_PROVIDER)
-            )
-            providers.firstNotNullOfOrNull { provider ->
-                requestSingleLocation(context, manager, provider)
-            }
+        val precise = access == StationLocationAccess.PRECISE
+        val last = if (precise) null else try {
+            manager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.toStationFix(access)
+                ?.takeIf { allowed() && it.isFresh() }
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null // Some devices do not expose a network provider.
+        }
+        // A more recent network reading must not silently win over the explicit GPS request.
+        val providers = locationProviderOrder(
+            hasFinePermission = precise,
+            networkEnabled = manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER),
+            gpsEnabled = manager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+        )
+        return resolveStationLocation(last) {
+            providers.firstNotNullOfOrNull { provider -> requestSingleLocation(context, manager, provider, access) }
         }
     }
 
     private suspend fun requestSingleLocation(
         context: Context,
         manager: LocationManager,
-        provider: String
-    ): StationCoordinates? = withTimeoutOrNull(LOCATION_REQUEST_TIMEOUT) {
-        val coarseGranted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        val fineGranted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_FINE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!coarseGranted && !fineGranted) return@withTimeoutOrNull null
+        provider: String,
+        access: StationLocationAccess
+    ): StationLocationFix? = withTimeoutOrNull(LOCATION_REQUEST_TIMEOUT) {
+        if (!permissions(context).allows(access)) return@withTimeoutOrNull null
         suspendCancellableCoroutine { continuation ->
             val cancellation = CancellationSignal()
             continuation.invokeOnCancellation { cancellation.cancel() }
@@ -94,52 +96,52 @@ object StationLocationProvider {
                 ) { location ->
                     if (continuation.isActive) {
                         continuation.resume(
-                            location?.let { StationCoordinates(it.latitude, it.longitude) }
-                                ?.takeIf { it.isValid() }
+                            if (permissions(context).allows(access)) {
+                                location?.toStationFix(access)?.takeIf { it.isFresh() }
+                            } else null
                         )
                     }
                 }
             } catch (_: SecurityException) {
                 // The user may revoke a runtime grant after the check above.
                 if (continuation.isActive) continuation.resume(null)
+            } catch (_: IllegalArgumentException) {
+                if (continuation.isActive) continuation.resume(null)
             }
         }
-    }
-
-    private fun lastKnownLocation(
-        context: Context,
-        manager: LocationManager,
-        fineGranted: Boolean
-    ): StationCoordinates? {
-        val coarseGranted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!coarseGranted && !fineGranted) return null
-        val nowElapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
-        // A provider can be disabled now yet still hold a recent, valid last fix. Provider state
-        // only limits the subsequent current-location request, not reuse of a fresh reading.
-        val providers = buildList {
-            add(LocationManager.NETWORK_PROVIDER)
-            if (fineGranted) add(LocationManager.GPS_PROVIDER)
-        }
-        return selectFreshLastKnownLocation(
-            candidates = providers.mapNotNull { provider ->
-                runCatching { manager.getLastKnownLocation(provider) }.getOrNull()?.let { location ->
-                    LastKnownStationLocation(
-                        coordinates = StationCoordinates(location.latitude, location.longitude),
-                        elapsedRealtimeNanos = location.elapsedRealtimeNanos,
-                        accuracyMeters = location.accuracy
-                    )
-                }
-            },
-            nowElapsedRealtimeNanos = nowElapsedRealtimeNanos
-        )
     }
 
     private val LOCATION_REQUEST_TIMEOUT = 8.seconds
 }
 
+enum class StationLocationAccess { APPROXIMATE, PRECISE }
+
+data class StationLocationFix(
+    val coordinates: StationCoordinates,
+    val accuracyMeters: Float?,
+    val access: StationLocationAccess,
+    val elapsedRealtimeNanos: Long
+) {
+    internal fun isFresh(now: Long = SystemClock.elapsedRealtimeNanos()): Boolean =
+        isLastKnownLocationFresh(elapsedRealtimeNanos, now)
+}
+
+internal data class StationLocationPermissions(val coarse: Boolean, val fine: Boolean) {
+    fun allows(access: StationLocationAccess): Boolean = when (access) {
+        StationLocationAccess.APPROXIMATE -> coarse && !fine
+        StationLocationAccess.PRECISE -> fine
+    }
+}
+
+private fun android.location.Location.toStationFix(access: StationLocationAccess): StationLocationFix? =
+    StationCoordinates(latitude, longitude).takeIf(StationCoordinates::isValid)?.let { coordinates ->
+        StationLocationFix(
+            coordinates,
+            accuracy.takeIf { hasAccuracy() && it.isFinite() && it > 0 },
+            access,
+            elapsedRealtimeNanos
+        )
+    }
 /**
  * A nearby search starts at a 10 km radius, so a two-minute fix is recent enough to avoid an
  * unnecessary request while remaining conservative for a user who may have travelled by car.
@@ -157,35 +159,11 @@ internal fun isLastKnownLocationFresh(
     return nowElapsedRealtimeNanos - locationElapsedRealtimeNanos <= maximumAge.inWholeNanoseconds
 }
 
-internal data class LastKnownStationLocation(
-    val coordinates: StationCoordinates,
-    val elapsedRealtimeNanos: Long,
-    val accuracyMeters: Float
-)
-
-/**
- * Prefer the freshest valid reading. Accuracy only breaks a tie, so an older GPS fix cannot win
- * over a newer network location. Invalid or stale timestamps deliberately return no fallback.
- */
-internal fun selectFreshLastKnownLocation(
-    candidates: List<LastKnownStationLocation>,
-    nowElapsedRealtimeNanos: Long
-): StationCoordinates? = candidates
-    .asSequence()
-    .filter { it.coordinates.isValid() }
-    .filter { isLastKnownLocationFresh(it.elapsedRealtimeNanos, nowElapsedRealtimeNanos) }
-    .sortedWith(
-        compareByDescending<LastKnownStationLocation> { it.elapsedRealtimeNanos }
-            .thenBy { it.accuracyMeters.takeIf { accuracy -> accuracy.isFinite() && accuracy >= 0f } ?: Float.POSITIVE_INFINITY }
-    )
-    .map(LastKnownStationLocation::coordinates)
-    .firstOrNull()
-
 /** A stale reading is never a fallback: the current one-shot request decides the final result. */
-internal suspend fun resolveStationLocation(
-    freshLastKnown: StationCoordinates?,
-    requestCurrentLocation: suspend () -> StationCoordinates?
-): StationCoordinates? = freshLastKnown ?: requestCurrentLocation()
+internal suspend fun <T> resolveStationLocation(
+    freshLastKnown: T?,
+    requestCurrentLocation: suspend () -> T?
+): T? = freshLastKnown ?: requestCurrentLocation()
 
 /** Coarse permission can use network location; GPS is attempted only with fine permission. */
 internal fun locationProviderOrder(
@@ -193,16 +171,11 @@ internal fun locationProviderOrder(
     networkEnabled: Boolean,
     gpsEnabled: Boolean
 ): List<String> = buildList {
-    if (networkEnabled) add(LocationManager.NETWORK_PROVIDER)
     if (hasFinePermission && gpsEnabled) add(LocationManager.GPS_PROVIDER)
+    if (networkEnabled) add(LocationManager.NETWORK_PROVIDER)
 }
 
-/** Both approximate and precise grants allow the feature to continue after the system dialog. */
-internal fun locationPermissionGranted(permissions: Map<String, Boolean>): Boolean =
-    permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
-        permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null

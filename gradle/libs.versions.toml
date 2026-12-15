@@ -9,6 +9,7 @@ navigationCompose = "2.10.2"
 activityCompose = "1.13.0"
 datastorePreferences = "1.2.1"
 appcompat = "1.8.0"
+locationButton = "1.0.0-alpha01"
 
 composeBom = "2026.09.00"
 
@@ -47,6 +48,7 @@ androidx-lifecycle-viewmodel-compose = { group = "androidx.lifecycle", name = "l
 androidx-navigation-compose = { group = "androidx.navigation", name = "navigation-compose", version.ref = "navigationCompose" }
 androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastorePreferences" }
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
+androidx-location-button = { group = "androidx.core.locationbutton", name = "locationbutton", version.ref = "locationButton" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "junitVersion" }

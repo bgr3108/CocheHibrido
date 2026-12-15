@@ -60,7 +60,7 @@ class SelectionsRestorationTest {
         val handle = SavedStateHandle()
         val original = f.vm(handle)
         onMain {
-            original.updateCurrentLocation(StationCoordinates(40.4, -3.7))
+            original.publishTestApproximateLocation(StationCoordinates(40.4, -3.7))
             original.useNearbyStations()
             original.useNearbyChargers()
             original.updateStationMapViewport(StationMapBounds(40.0, -4.0, 41.0, -3.0))

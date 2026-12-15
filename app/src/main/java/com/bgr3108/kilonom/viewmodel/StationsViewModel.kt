@@ -17,6 +17,8 @@ import com.bgr3108.kilonom.chargers.searchScope as chargerSearchScope
 import com.bgr3108.kilonom.stations.NoOpStationPreferences
 import com.bgr3108.kilonom.stations.StationCacheMetadataEntity
 import com.bgr3108.kilonom.stations.StationCoordinates
+import com.bgr3108.kilonom.stations.StationLocationAccess
+import com.bgr3108.kilonom.stations.StationLocationFix
 import com.bgr3108.kilonom.stations.StationFilter
 import com.bgr3108.kilonom.stations.StationFuelPrice
 import com.bgr3108.kilonom.stations.StationListItem
@@ -60,7 +62,9 @@ class StationsViewModel(
     // The application factory supplies the registry-backed handle; standalone callers need no owner.
     private val filter = MutableStateFlow(restoredStationFilter(savedStateHandle?.get("stations.filter")))
     private val chargerFilter = MutableStateFlow(restoredChargerFilter(savedStateHandle?.get("stations.chargerFilter")))
-    private val currentLocation = MutableStateFlow<StationCoordinates?>(null)
+    private val locationReading = MutableStateFlow<StationsLocationReading?>(null)
+    private var lastApproximateLocation: StationLocationFix? = null
+    private val currentLocation = locationReading.map { it?.fix?.coordinates }.distinctUntilChanged()
     private val viewMode = MutableStateFlow(savedEnum(savedStateHandle?.get("stations.mode"), StationsViewMode.LIST))
     private val contentType = MutableStateFlow(savedEnum(savedStateHandle?.get("stations.source"), StationsContentType.FUEL))
     private val refreshing = MutableStateFlow(false)
@@ -259,7 +263,7 @@ class StationsViewModel(
         ) chargerRepository.observeChargerMapBounds(input.filter).map { ScopedMapBounds(input.scope, it) } else flowOf(null)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    private val fuelCoreState = combine(filter, metadata, refreshing, refreshError, currentLocation) {
+    private val fuelCoreState = combine(filter, metadata, refreshing, refreshError, locationReading) {
             activeFilter, cache, isRefreshing, error, location ->
         FuelCoreState(activeFilter, cache, isRefreshing, error, location)
     }
@@ -268,9 +272,9 @@ class StationsViewModel(
     }
     val uiState: StateFlow<StationsUiState> = combine(fuelCoreState, stationNavigationState) { core, navigation ->
         StationsUiState(
-            core.filter, core.metadata, core.refreshing, core.error, core.location,
+            core.filter, core.metadata, core.refreshing, core.error, core.location?.fix?.coordinates,
             navigation.viewMode, navigation.contentType, navigation.searchScope, navigation.showLocationIntro,
-            navigation.locationPermissionRequested
+            navigation.locationPermissionRequested, locationReading = core.location
         )
     }.combine(refreshSucceeded) { state, succeeded -> state.copy(refreshSucceeded = succeeded) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StationsUiState(
@@ -444,30 +448,32 @@ class StationsViewModel(
     }
 
     fun applyFilter(newFilter: StationFilter) {
-        val wasNearby = filter.value.province == null && currentLocation.value != null
-        filter.value = normalizeStationFilterForScope(newFilter, wasNearby, currentLocation.value != null)
+        val hasLocation = locationReading.value != null
+        val wasNearby = filter.value.province == null && hasLocation
+        filter.value = normalizeStationFilterForScope(newFilter, wasNearby, hasLocation)
         saveSelections()
     }
     fun resetFilters() {
-        filter.value = if (currentLocation.value != null) StationFilter(sortOrder = StationSortOrder.DISTANCE) else StationFilter()
+        filter.value = if (locationReading.value != null) StationFilter(sortOrder = StationSortOrder.DISTANCE) else StationFilter()
         saveSelections()
     }
     fun useNearbyStations() {
-        currentLocation.value?.let { filter.value = filter.value.copy(province = null, municipality = null, sortOrder = StationSortOrder.DISTANCE) }
+        locationReading.value?.let { filter.value = filter.value.copy(province = null, municipality = null, sortOrder = StationSortOrder.DISTANCE) }
         saveSelections()
     }
 
     fun applyChargerFilter(newFilter: ChargerFilter) {
-        val wasNearby = chargerFilter.value.province == null && currentLocation.value != null
-        chargerFilter.value = normalizeChargerFilterForScope(newFilter, wasNearby, currentLocation.value != null)
+        val hasLocation = locationReading.value != null
+        val wasNearby = chargerFilter.value.province == null && hasLocation
+        chargerFilter.value = normalizeChargerFilterForScope(newFilter, wasNearby, hasLocation)
         saveSelections()
     }
     fun resetChargerFilters() {
-        chargerFilter.value = if (currentLocation.value != null) ChargerFilter(sortOrder = ChargerSortOrder.DISTANCE) else ChargerFilter()
+        chargerFilter.value = if (locationReading.value != null) ChargerFilter(sortOrder = ChargerSortOrder.DISTANCE) else ChargerFilter()
         saveSelections()
     }
     fun useNearbyChargers() {
-        currentLocation.value?.let { chargerFilter.value = chargerFilter.value.copy(province = null, municipality = null, sortOrder = ChargerSortOrder.DISTANCE) }
+        locationReading.value?.let { chargerFilter.value = chargerFilter.value.copy(province = null, municipality = null, sortOrder = ChargerSortOrder.DISTANCE) }
         saveSelections()
     }
     fun setViewMode(mode: StationsViewMode) {
@@ -487,15 +493,30 @@ class StationsViewModel(
         if (bounds.isValid()) chargerMapViewport.value = bounds
     }
 
-    /** Position remains in this ViewModel only. Coarse is sufficient and enables nearby mode. */
-    fun updateCurrentLocation(location: StationCoordinates?) {
-        currentLocation.value = location?.takeIf { it.isValid() }
-        if (currentLocation.value != null) {
+    /** The fix and the opaque camera request ID live only in memory. */
+    internal fun updateCurrentLocation(fix: StationLocationFix, requestId: Long) {
+        if (fix.coordinates.isValid()) {
+            if (fix.access == StationLocationAccess.APPROXIMATE) lastApproximateLocation = fix
+            locationReading.value = StationsLocationReading(fix, requestId)
             if (filter.value.province == null) filter.value = filter.value.copy(sortOrder = StationSortOrder.DISTANCE)
             if (chargerFilter.value.province == null) chargerFilter.value = chargerFilter.value.copy(sortOrder = ChargerSortOrder.DISTANCE)
+            saveSelections()
         }
-        saveSelections()
     }
+
+    internal fun invalidateLocation(access: StationLocationAccess, requestId: Long? = null) {
+        if (access == StationLocationAccess.APPROXIMATE && requestId == null) lastApproximateLocation = null
+        val reading = locationReading.value ?: return
+        if (reading.fix.access == access && (requestId == null || requestId == reading.requestId)) {
+            locationReading.value = null
+        }
+    }
+
+    internal fun recentApproximateLocation(): StationLocationFix? =
+        lastApproximateLocation?.takeIf { it.isFresh() }
+
+    internal fun isCurrentLocationDestination(source: StationsContentType, mode: StationsViewMode): Boolean =
+        contentType.value == source && viewMode.value == mode
 
     private fun saveSelections() {
         savedStateHandle?.set("stations.filter", filter.value.savedValues())
@@ -563,7 +584,7 @@ private data class ChargerMapSearchInput(
 private data class ChargerPagingInput(val contentType: StationsContentType, val filter: ChargerFilter, val scope: StationSearchScope)
 private data class FuelCoreState(
     val filter: StationFilter, val metadata: StationCacheMetadataEntity?, val refreshing: Boolean,
-    val error: String?, val location: StationCoordinates?
+    val error: String?, val location: StationsLocationReading?
 )
 private data class StationNavigationState(
     val viewMode: StationsViewMode, val contentType: StationsContentType,
@@ -601,6 +622,8 @@ data class ChargerUiState(
     val refreshSucceeded: Boolean = false
 ) { val hasCache: Boolean get() = metadata != null }
 
+data class StationsLocationReading(val fix: StationLocationFix, val requestId: Long)
+
 data class StationsUiState(
     val filter: StationFilter = StationFilter(), val metadata: StationCacheMetadataEntity? = null,
     val isRefreshing: Boolean = false, val refreshError: String? = null,
@@ -609,7 +632,8 @@ data class StationsUiState(
     val searchScope: StationSearchScope = StationSearchScope.None,
     val showLocationIntro: Boolean = false,
     val locationPermissionRequested: Boolean = false,
-    val refreshSucceeded: Boolean = false
+    val refreshSucceeded: Boolean = false,
+    val locationReading: StationsLocationReading? = null
 ) {
     val hasCache: Boolean get() = metadata != null
     val isStale: Boolean get() = StationRepository.isStale(metadata)

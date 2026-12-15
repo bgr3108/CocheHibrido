@@ -54,6 +54,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
+import kotlin.math.cos
 
 @RunWith(AndroidJUnit4::class)
 class StationsListMapConsistencyTest {
@@ -147,7 +148,7 @@ class StationsListMapConsistencyTest {
         withFixture(List(12) { 5.0 } + 22.0) { f ->
             val vm = f.viewModel()
             f.collectResults(this, vm)
-            onMain { vm.updateCurrentLocation(origin) }
+            onMain { vm.publishTestApproximateLocation(origin) }
             await { vm.stations.first { it.size == 12 } }
             onMain { vm.setViewMode(StationsViewMode.MAP); vm.updateStationMapViewport(wholeArea) }
             await { vm.mapStations.first { it.size == 12 } }
@@ -169,7 +170,7 @@ class StationsListMapConsistencyTest {
     @Test
     fun pointsAtTheSelectedRadiusEdgeAreNotLostByASmallerApproximateBoundingBox() = runBlocking {
         withFixture(List(12) { 5.0 } + 9.995) { f ->
-            val longitude = origin.longitude + 9.995 / (111.195 * Math.cos(Math.toRadians(origin.latitude)))
+            val longitude = origin.longitude + 9.995 / (111.195 * cos(Math.toRadians(origin.latitude)))
             f.stations.stationCacheDao().insertStations(listOf(FuelStationEntity(
                 "point12", "point12", "", "Madrid", "MADRID", null, origin.latitude, longitude,
                 null, null, null, null, null
@@ -223,7 +224,7 @@ class StationsListMapConsistencyTest {
         withFixture(List(12) { 5.0 } + List(12) { 22.0 }) { f ->
             val vm = f.viewModel()
             f.collectResults(this, vm)
-            onMain { vm.updateCurrentLocation(origin); vm.setViewMode(StationsViewMode.MAP); vm.updateStationMapViewport(wholeArea) }
+            onMain { vm.publishTestApproximateLocation(origin); vm.setViewMode(StationsViewMode.MAP); vm.updateStationMapViewport(wholeArea) }
             await { vm.mapStations.first { it.size == 12 && it.first().externalId == "point00" } }
             onMain { vm.applyFilter(StationFilter(fuelType = StationFuelType.DIESEL)) }
             val diesel = await { vm.mapStations.first { it.size == 12 && it.first().externalId == "point12" } }
@@ -257,7 +258,7 @@ class StationsListMapConsistencyTest {
             onMain {
                 vm.applyFilter(fuelFilter.copy(sortOrder = StationSortOrder.PRICE))
                 vm.applyChargerFilter(chargerFilter.copy(sortOrder = ChargerSortOrder.NAME))
-                vm.updateCurrentLocation(origin)
+                vm.publishTestApproximateLocation(origin)
                 vm.applyFilter(fuelFilter); vm.applyChargerFilter(chargerFilter)
             }
             val initialFuel = await { vm.stations.first { it.size == 3 } }

@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.sp
 import com.bgr3108.kilonom.chargers.ChargerListItem
 import com.bgr3108.kilonom.chargers.chargersForMap
 import com.bgr3108.kilonom.stations.StationCoordinates
+import com.bgr3108.kilonom.stations.StationLocationFix
 import com.bgr3108.kilonom.stations.StationMapBounds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -70,7 +71,8 @@ fun ChargerMap(
     onViewportChanged: (StationMapBounds) -> Unit,
     onChargerSelected: (ChargerListItem) -> Unit,
     modifier: Modifier = Modifier,
-    locationRequestId: Long = 0
+    locationRequestId: Long = 0,
+    locationFix: StationLocationFix? = null
 ) {
     val mapPreparation by produceState<ChargerMapPreparation>(
         initialValue = ChargerMapPreparation.Loading,
@@ -85,7 +87,7 @@ fun ChargerMap(
         ChargerMapPreparation.Failed -> Box(modifier, contentAlignment = Alignment.Center) {
             Text("No se ha podido cargar el mapa de cargadores.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        is ChargerMapPreparation.Ready -> ChargerMapContent(
+        is ChargerMapPreparation.Ready -> StationMapSaveScope(locationFix != null) { cameraSelection -> ChargerMapContent(
                 preparation = preparation,
                 currentLocation = currentLocation,
                 initialBounds = initialBounds,
@@ -93,8 +95,10 @@ fun ChargerMap(
                 onViewportChanged = onViewportChanged,
                 onChargerSelected = onChargerSelected,
                 modifier = modifier,
-                locationRequestId = locationRequestId
-            )
+                locationRequestId = locationRequestId,
+                locationFix = locationFix,
+                cameraSelection = cameraSelection
+            ) }
     }
 }
 
@@ -108,7 +112,9 @@ private fun ChargerMapContent(
     onViewportChanged: (StationMapBounds) -> Unit,
     onChargerSelected: (ChargerListItem) -> Unit,
     modifier: Modifier,
-    locationRequestId: Long
+    locationRequestId: Long,
+    locationFix: StationLocationFix?,
+    cameraSelection: NearbyCameraSelection
 ) {
     val chargersById by rememberUpdatedState(preparation.chargersById)
     val updateViewport by rememberUpdatedState(onViewportChanged)
@@ -118,7 +124,7 @@ private fun ChargerMapContent(
     val locationGeoJson = remember(currentLocation) { currentLocation.toChargerLocationGeoJson() }
     val mapState = rememberMapState(
         baseStyle = BaseStyle.Uri(OPEN_FREE_MAP_STYLE_URL),
-        initialCameraPosition = chargerInitialCamera
+        initialCameraPosition = cameraSelection.manualCamera ?: chargerInitialCamera
     ) {
         val chargerSource = rememberGeoJsonSource(
             data = GeoJsonData.JsonString(preparation.geoJson),
@@ -129,7 +135,7 @@ private fun ChargerMapContent(
         CircleLayer("charger-clusters", chargerSource, filter = isCluster, color = const(Color(0xFF00695C)), radius = const(16.dp), strokeColor = const(Color.White), strokeWidth = const(2.dp), hitPadding = 12.dp)
         SymbolLayer(
             id = "charger-cluster-counts", source = chargerSource, filter = isCluster,
-            textField = Feature.get("point_count").convertToString(), textFont = const(listOf("Noto Sans Regular")),
+            textField = Feature["point_count"].convertToString(), textFont = const(listOf("Noto Sans Regular")),
             textSize = const(12.sp), textColor = const(Color.White), textAllowOverlap = const(true), textIgnorePlacement = const(true)
         )
         CircleLayer("charger-points", chargerSource, filter = !isCluster, color = const(Color(0xFF26A69A)), radius = const(8.dp), strokeColor = const(Color.White), strokeWidth = const(2.dp), hitPadding = 12.dp)
@@ -138,8 +144,9 @@ private fun ChargerMapContent(
     }
     LaunchedEffect(mapState) { activeMapState = mapState }
     val waitingForInitialCamera by rememberStationMapCamera(
-        mapState, initialBounds, waitForInitialCamera, currentLocation, locationRequestId
+        mapState, initialBounds, waitForInitialCamera, currentLocation, locationRequestId, locationFix, cameraSelection
     )
+    RecordManualCamera(mapState, cameraSelection, locationFix != null)
     LaunchedEffect(mapState) {
         snapshotFlow {
             if (waitingForInitialCamera || mapState.isCameraMoving) null
@@ -225,7 +232,7 @@ internal fun List<ChargerListItem>.toChargerGeoJson(): String = chargersForMap(t
 }
 
 internal fun chargerIdFromFeature(properties: JsonObject?, featureId: JsonPrimitive?): String? =
-    if (isClusterFeature(properties)) null else properties?.get("charger_id")?.jsonPrimitive?.contentOrNull ?: featureId?.contentOrNull
+    if (isClusterFeature(properties)) null else properties?.let { it["charger_id"] }?.jsonPrimitive?.contentOrNull ?: featureId?.contentOrNull
 
 private fun StationCoordinates?.toChargerLocationGeoJson(): String = if (this?.isValid() == true) {
     "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"properties\":{},\"geometry\":{\"type\":\"Point\",\"coordinates\":[$longitude,$latitude]}}]}"

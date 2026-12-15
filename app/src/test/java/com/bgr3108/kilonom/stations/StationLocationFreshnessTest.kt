@@ -16,13 +16,7 @@ class StationLocationFreshnessTest {
     @Test
     fun recentLocation_isReused() {
         assertTrue(isLastKnownLocationFresh(now - 1.minutes.inWholeNanoseconds, now))
-        assertEquals(
-            StationCoordinates(28.123, -15.432),
-            selectFreshLastKnownLocation(
-                listOf(candidate(28.123, -15.432, now - 1.minutes.inWholeNanoseconds)),
-                now
-            )
-        )
+        assertTrue(candidate(now - 1.minutes.inWholeNanoseconds).isFresh(now))
     }
 
     @Test
@@ -37,12 +31,7 @@ class StationLocationFreshnessTest {
 
     @Test
     fun staleLocation_isNotReturnedSoTheProviderCanRequestANewFix() {
-        assertNull(
-            selectFreshLastKnownLocation(
-                listOf(candidate(28.123, -15.432, now - 3.minutes.inWholeNanoseconds)),
-                now
-            )
-        )
+        assertFalse(candidate(now - 3.minutes.inWholeNanoseconds).isFresh(now))
     }
 
     @Test
@@ -58,20 +47,16 @@ class StationLocationFreshnessTest {
     }
 
     @Test
-    fun freshestCandidateWinsAndAccuracyBreaksEqualTimestampTie() {
-        val fresh = candidate(28.100, -15.400, now - 30.secondsAsNanos(), accuracy = 100f)
-        val olderButMoreAccurate = candidate(28.200, -15.500, now - 1.minutes.inWholeNanoseconds, accuracy = 5f)
-        val equallyFreshAndMoreAccurate = candidate(28.300, -15.600, now - 30.secondsAsNanos(), accuracy = 10f)
-
-        assertEquals(
-            equallyFreshAndMoreAccurate.coordinates,
-            selectFreshLastKnownLocation(listOf(fresh, olderButMoreAccurate, equallyFreshAndMoreAccurate), now)
-        )
+    fun lowAccuracyDoesNotTurnAPreciseGrantIntoAnApproximateFix() {
+        val fix = candidate(now).copy(access = StationLocationAccess.PRECISE, accuracyMeters = 2000f)
+        assertEquals(StationLocationAccess.PRECISE, fix.access)
+        assertTrue(fix.isFresh(now))
     }
 
     @Test
-    fun noLastKnownLocation_leavesTheProviderToRequestANewFix() {
-        assertNull(selectFreshLastKnownLocation(emptyList(), nowElapsedRealtimeNanos = now))
+    fun noLastKnownLocation_leavesTheProviderToRequestANewFix() = runBlocking {
+        val fresh = candidate(now)
+        assertEquals(fresh, resolveStationLocation(null) { fresh })
     }
 
     @Test
@@ -90,10 +75,7 @@ class StationLocationFreshnessTest {
 
     @Test
     fun staleLocation_requestsANewFixAndDoesNotFallBackWhenThatRequestFails() = runBlocking {
-        val stale = selectFreshLastKnownLocation(
-            listOf(candidate(28.123, -15.432, now - 3.minutes.inWholeNanoseconds)),
-            now
-        )
+        val stale = candidate(now - 3.minutes.inWholeNanoseconds).takeIf { it.isFresh(now) }
         var currentFixRequested = false
 
         val result = resolveStationLocation(stale) {
@@ -105,16 +87,10 @@ class StationLocationFreshnessTest {
         assertNull(result)
     }
 
-    private fun candidate(
-        latitude: Double,
-        longitude: Double,
-        elapsedRealtimeNanos: Long,
-        accuracy: Float = 20f
-    ) = LastKnownStationLocation(
-        coordinates = StationCoordinates(latitude, longitude),
+    private fun candidate(elapsedRealtimeNanos: Long) = StationLocationFix(
+        coordinates = StationCoordinates(28.123, -15.432),
         elapsedRealtimeNanos = elapsedRealtimeNanos,
-        accuracyMeters = accuracy
+        access = StationLocationAccess.APPROXIMATE,
+        accuracyMeters = 20f
     )
-
-    private fun Int.secondsAsNanos(): Long = this.toLong() * 1_000_000_000L
 }
