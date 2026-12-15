@@ -186,7 +186,7 @@
     <div>
       <p class="brand">Kilonom</p>
       <h1>Política de privacidad</h1>
-        <p class="updated">Última actualización: 12 de octubre de 2026</p>
+      <p class="updated">Última actualización: 15 de diciembre de 2026</p>
     </div>
   </header>
 
@@ -259,13 +259,14 @@
       <section>
         <h2>4. Recopilación y compartición de datos</h2>
         <p>
-          Kilonom no envía los datos que introduces —como vehículos, consumos, mantenimientos, kilometraje
-          o costes— al desarrollador ni a servicios externos. Kilonom no tiene servidores propios, no utiliza
-          Firebase, analítica propia ni seguimiento propio.
+          Kilonom no envía automáticamente los datos que introduces —como vehículos, consumos, mantenimientos,
+          kilometraje o costes— al desarrollador ni a servicios externos. Kilonom no tiene servidores propios,
+          no utiliza Firebase, analítica propia ni seguimiento propio.
         </p>
         <p>
-          Algunas funciones realizan solicitudes técnicas a servicios de terceros, descritas en esta política.
-          Esas solicitudes no incluyen los datos personales locales indicados anteriormente.
+          Algunas funciones realizan solicitudes técnicas a terceros, como los servicios de cartografía y
+          publicidad descritos en esta política. Si eliges preparar un evento en tu calendario, Kilonom
+          le entrega los datos de ese evento; tú decides si lo guardas.
         </p>
       </section>
 
@@ -302,16 +303,21 @@
           User Messaging Platform (UMP) de Google.
         </p>
         <p>
-          La publicidad puede personalizarse cuando el usuario lo consiente. Google y sus socios pueden
-          procesar dirección IP, interacciones con el producto, información de diagnóstico e identificadores
-          de dispositivo o cuenta para prestar, medir, proteger frente al fraude y personalizar la publicidad
-          conforme a las preferencias de consentimiento aplicables.
+          Google y sus socios pueden tratar la dirección IP (con la que se puede estimar una ubicación general),
+          las interacciones con la aplicación, los diagnósticos, los registros de fallos y los identificadores
+          del dispositivo o de cuenta, según corresponda. Estos datos se utilizan para publicidad, análisis
+          y prevención del fraude, según las preferencias aplicables. La ubicación general inferida por IP
+          es distinta de la lectura de ubicación de Estaciones. La publicidad puede personalizarse si
+          das tu consentimiento. Rechazar la personalización no impide necesariamente toda recogida de datos.
           Kilonom no vende los datos locales que introduces ni los envía a un servidor propio.
+          Consulta la <a href="https://developers.google.com/admob/android/privacy/play-data-disclosure">información de Google sobre los datos del SDK publicitario</a>.
         </p>
         <p>
-          Cuando UMP requiera una opción de privacidad, Kilonom ofrece un acceso para revisar esas
-          preferencias. Si no hay conexión, no se puede solicitar publicidad o falla su carga, las
-          funciones locales de Kilonom continúan disponibles con normalidad.
+          Las <a href="https://developers.google.com/admob/android/privacy/gdpr">preferencias europeas de privacidad</a>
+          y las <a href="https://developers.google.com/admob/android/privacy/us-states">opciones aplicables en determinados estados de EE. UU.</a>
+          dependen de la región y de la configuración de los mensajes de Google. Cuando UMP requiera ofrecer
+          acceso a esas opciones, puedes revisarlas en <strong>Menú → Preferencias de publicidad</strong>.
+          Si no se puede cargar publicidad, las funciones locales siguen disponibles.
         </p>
       </section>
 
@@ -330,19 +336,53 @@
           real; para ello debes consultar la aplicación o web del operador.
         </p>
         <p>
-          La ubicación es opcional. Puedes buscar por provincia y, de forma opcional, municipio sin concederla. Si eliges
-          usarla, Kilonom acepta ubicación aproximada o precisa para mostrar estaciones cercanas y calcular distancias.
-          La posición se procesa localmente durante el uso de Estaciones: no se utiliza en segundo plano, no se conserva
-          como historial, no se asocia a vehículos o consumos y no se guarda en Room, DataStore ni archivos.
+          La ubicación es opcional: puedes buscar por provincia y, si quieres, por municipio sin conceder ningún
+          permiso de ubicación. Si la usas, Kilonom la procesa en memoria para buscar estaciones cercanas y estimar
+          distancias. No hay seguimiento en segundo plano ni historial de lecturas GPS en Room o DataStore.
         </p>
         <p>
-          MapLibre es la librería que muestra el mapa dentro de Kilonom. Para cargar zonas nuevas, el mapa solicita
-          teselas a OpenFreeMap; la cartografía y atribución pueden incluir OpenMapTiles y OpenStreetMap. Esas solicitudes
-          corresponden a la zona del mapa mostrada, por lo que OpenFreeMap puede inferir aproximadamente el área visualizada.
-          OpenFreeMap y su infraestructura de red también reciben datos técnicos habituales de conexión, como la dirección
-          IP, conforme a su <a href="https://openfreemap.org/privacy/">política de privacidad</a>. Kilonom no envía las
-          coordenadas del dispositivo a OpenFreeMap como parámetro. Los marcadores de estaciones proceden de la caché local
-          de Kilonom.
+          <strong>Versiones sin el botón de ubicación, incluida la edición 1.6.0 distribuida antes de incorporarlo:</strong>
+          al elegir «Usar mi ubicación», Kilonom usa el permiso habitual de Android. La lectura puede ser aproximada
+          o precisa según lo que permita el sistema y el permiso concedido. Estas versiones no ofrecen el botón oficial,
+          aunque el dispositivo use Android 17 o posterior.
+        </p>
+        <p>
+          <strong>Versiones que incorporan el botón de ubicación:</strong> la búsqueda usa ubicación aproximada por
+          defecto si decides compartirla. En Android 8 a 16, esta es la única opción que solicita Kilonom. En Android 17
+          y posteriores, puedes iniciar una lectura precisa puntual mediante el
+          <a href="https://developer.android.com/guide/topics/permissions/private-alternatives/location-button">botón oficial de Android</a>.
+          Kilonom descarta esa lectura precisa al salir de Estaciones, al pasar a segundo plano, cuando caduca o
+          cuando detecta que el permiso se ha revocado. Si conservas un permiso preciso de una versión anterior,
+          Kilonom no solicita una nueva lectura con ese permiso para resolver la búsqueda aproximada.
+          Si aparece un aviso, puedes revisar el permiso en Ajustes de Android o elegir una zona sin permiso.
+        </p>
+        <p>
+          MapLibre muestra el mapa y solicita por HTTPS a OpenFreeMap los recursos cartográficos necesarios.
+          Las solicitudes de teselas incluyen su nivel de zoom y sus índices en la cuadrícula del mapa
+          (<code>z/x/y</code>), no las coordenadas GPS del dispositivo. OpenFreeMap y su infraestructura de
+          distribución, que puede incluir <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare</a>,
+          reciben la dirección IP de la conexión y las referencias solicitadas. Estas referencias describen
+          una zona del mapa, no un punto exacto. Si el mapa se centra en ti, una secuencia de solicitudes puede
+          dar pistas sobre tu ubicación física y, según el encuadre, acotarla a una zona pequeña. En una búsqueda manual,
+          las referencias corresponden a la zona consultada y no tienen por qué indicar dónde estás.
+          La cartografía y la atribución pueden incluir OpenMapTiles y OpenStreetMap. Los marcadores de estaciones
+          proceden de la caché pública local de Kilonom.
+        </p>
+        <p>
+          La cámara y la lectura de ubicación son cosas distintas. En las versiones con el botón oficial,
+          el centro automático basado en la lectura no se guarda como vista restaurable. Una vista que hayas
+          desplazado manualmente sí puede conservarse y seguir mostrando una zona derivada de una ubicación
+          anterior. En versiones anteriores, el estado del mapa podía incluir las coordenadas del último centrado
+          basado en tu ubicación. Restaurar ese estado no equivale a obtener una lectura actual ni a guardar un
+          historial. Los recursos del mapa pueden quedar en una caché cartográfica local, separada de las cachés
+          de gasolineras y cargadores.
+        </p>
+        <p>
+          Según la <a href="https://openfreemap.org/privacy/">política de OpenFreeMap</a>, sus registros de
+          acceso no guardan direcciones IP por defecto. Los registros de error pueden incluir la IP y la URL
+          solicitada. Sus registros habituales se conservan siete días; si activa el registro de IP por un
+          incidente de seguridad, lo elimina al resolverlo o a los treinta días como máximo. Estos plazos
+          son los declarados por OpenFreeMap, no los de Cloudflare.
         </p>
       </section>
 
@@ -368,8 +408,9 @@
         <p>
           Kilonom utiliza el permiso INTERNET para actualizar datos públicos de Estaciones, cargar zonas nuevas del mapa,
           comprobar y descargar actualizaciones del catálogo de vehículos, abrir enlaces externos y cargar publicidad
-          cuando esté disponible. La aplicación puede solicitar ubicación aproximada o precisa solo si eliges la función
-          para calcular distancias y mostrar estaciones cercanas. No solicita ubicación en segundo plano ni permisos de
+          cuando esté disponible. Solo solicita ubicación cuando eliges usarla en Estaciones; el tipo de acceso
+          depende de la versión de Kilonom y de Android, como se explica en el apartado 7.
+          No solicita ubicación en segundo plano ni permisos de
           contactos, cámara, micrófono, archivos personales o teléfono.
         </p>
       </section>
@@ -379,8 +420,8 @@
         <p>
           Tus vehículos, consumos, mantenimiento y demás datos personales permanecen almacenados localmente hasta que
           los modifiques, utilices la opción <strong>«Borrar todos los datos»</strong>, elimines los datos de la aplicación
-          desde Android o desinstales Kilonom. Las cachés públicas de Estaciones son independientes y se pueden borrar
-          desde esa sección.
+          desde Android o desinstales Kilonom. Las cachés públicas de Estaciones y la caché cartográfica se
+          almacenan por separado. Ninguna de ellas se incluye en las copias de seguridad de Kilonom gestionadas por Android.
         </p>
         <p>
           Las posibles copias de seguridad gestionadas por Android o Google dependen de la configuración
@@ -392,15 +433,21 @@
       <section>
         <h2>11. Eliminación de datos</h2>
         <p>
-          Puedes eliminar los datos locales almacenados por Kilonom mediante la opción
+          Puedes eliminar los datos personales locales almacenados por Kilonom mediante la opción
           <strong>«Borrar todos los datos»</strong> disponible en la aplicación.
         </p>
         <p>
           Esta opción elimina los registros de consumos, la configuración del vehículo, los datos de
           mantenimiento y sus recordatorios, así como los demás datos históricos personales que Kilonom
-          conserva. No equivale a borrar las cachés públicas de Estaciones, que se gestionan por separado.
-          Las posibles copias de seguridad gestionadas por Android o Google se rigen por la configuración
-          y las políticas de esos servicios.
+          conserva. Para las cachés públicas de gasolineras y cargadores, usa «Borrar caché local» en los
+          filtros de la fuente correspondiente. Esa acción no borra el fondo cartográfico: Kilonom no
+          ofrece un control separado para esa caché; puedes gestionarla desde los ajustes de almacenamiento
+          de la aplicación en Android.
+        </p>
+        <p>
+          Borrar datos en Kilonom no borra las copias gestionadas por Android o Google, ni los datos que ya
+          hayan tratado terceros como OpenFreeMap, Cloudflare o Google. Su gestión depende de la configuración
+          y las políticas de cada servicio.
         </p>
       </section>
 

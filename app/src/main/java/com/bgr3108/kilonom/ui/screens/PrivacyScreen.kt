@@ -21,7 +21,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.bgr3108.kilonom.R
 import com.bgr3108.kilonom.ui.theme.CardBlueDark
 import com.bgr3108.kilonom.ui.theme.CardBlueLight
 import com.bgr3108.kilonom.util.ExternalLinks
@@ -74,7 +76,7 @@ fun PrivacyScreen(
 
                     PrivacySection(
                         title = "Publicidad y consentimiento",
-                        description = "Kilonom puede mostrar publicidad mediante Google AdMob cuando hay conexión. UMP gestiona tus opciones de consentimiento y, si aceptas, la publicidad puede personalizarse. Google y sus socios pueden procesar dirección IP, interacciones con el producto, información de diagnóstico e identificadores de dispositivo o cuenta para publicidad, analítica y prevención del fraude, conforme a tus preferencias; puedes revisar esas opciones cuando estén disponibles."
+                        description = stringResource(R.string.privacy_ads_body)
                     )
 
                     HorizontalDivider()
@@ -88,7 +90,7 @@ fun PrivacyScreen(
 
                     PrivacySection(
                         title = "Estaciones de servicio",
-                        description = "Estaciones descarga por conexión segura datos públicos de MITECO para gasolineras y de MITECO / RIPREE para cargadores, y los guarda en cachés independientes. La ubicación es opcional: puedes buscar por provincia y municipio. Si eliges usar ubicación aproximada o precisa, Kilonom la procesa solo mientras usas Estaciones para mostrar resultados cercanos y calcular distancias; no guarda coordenadas, historial ni las envía a MITECO o a servidores propios. DataStore solo puede conservar estados de interfaz, como que ya se mostró la explicación de ubicación o que ya se solicitó el permiso. Kilonom no envía a MITECO tus vehículos, consumos o mantenimientos, ni muestra disponibilidad o tarifas de recarga en tiempo real. MapLibre es la librería de mapa. Al visualizarlo, OpenFreeMap recibe las solicitudes de teselas de la zona mostrada y puede inferir aproximadamente el área visualizada; su infraestructura también recibe datos técnicos habituales de conexión, como la dirección IP. Kilonom no le envía las coordenadas del dispositivo como parámetro."
+                        description = stringResource(R.string.privacy_stations_body)
                     )
 
                     HorizontalDivider()
@@ -109,7 +111,7 @@ fun PrivacyScreen(
 
                     PrivacySection(
                         title = "Eliminar datos",
-                        description = "Puedes eliminar tus vehículos, consumos, mantenimientos y demás datos personales locales con «Borrar todos los datos». Las cachés públicas de Estaciones se borran por separado desde Estaciones y no contienen esos datos personales."
+                        description = stringResource(R.string.privacy_deletion_body)
                     )
 
                     HorizontalDivider()
@@ -141,7 +143,7 @@ private fun PrivacyPolicySection(
             color = MaterialTheme.colorScheme.onSurface
         )
         Text(
-            text = "Última actualización: 3 de octubre de 2026",
+            text = stringResource(R.string.privacy_web_policy_summary),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

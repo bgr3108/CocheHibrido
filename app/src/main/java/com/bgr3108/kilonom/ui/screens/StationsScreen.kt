@@ -53,9 +53,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.bgr3108.kilonom.R
 import com.bgr3108.kilonom.stations.StationFilter
 import com.bgr3108.kilonom.stations.StationFuelPrice
 import com.bgr3108.kilonom.stations.StationFuelType
@@ -262,7 +264,7 @@ private fun FuelStationsContent(innerPadding: PaddingValues, viewModel: Stations
         AlertDialog(
             onDismissRequest = viewModel::dismissLocationIntro,
             title = { Text("Encuentra estaciones cerca de ti") },
-            text = { Text("Usa tu ubicación aproximada para buscar gasolineras y puntos de recarga cercanos, o elige una zona sin dar permiso.") },
+            text = { Text(stringResource(R.string.stations_location_intro_body)) },
             confirmButton = {
                 TextButton(onClick = { viewModel.dismissLocationIntro(); location.approximate(true) }) { Text("Continuar") }
             },
@@ -310,7 +312,7 @@ internal fun SearchStartPanel(
                 style = MaterialTheme.typography.titleMedium
             )
             Text(
-                "Usa ubicación aproximada o elige una provincia o municipio para empezar a buscar.",
+                stringResource(R.string.stations_location_choices_body),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Button(onClick = onRequestLocation, enabled = !locating, modifier = Modifier.fillMaxWidth()) {
