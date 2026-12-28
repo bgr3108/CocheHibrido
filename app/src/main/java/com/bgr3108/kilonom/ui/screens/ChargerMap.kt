@@ -139,8 +139,7 @@ private fun ChargerMapContent(
             textSize = const(12.sp), textColor = const(Color.White), textAllowOverlap = const(true), textIgnorePlacement = const(true)
         )
         CircleLayer("charger-points", chargerSource, filter = !isCluster, color = const(Color(0xFF26A69A)), radius = const(8.dp), strokeColor = const(Color.White), strokeWidth = const(2.dp), hitPadding = 12.dp)
-        CircleLayer("charger-current-location-halo", locationSource, color = const(Color(0xFF80CBC4)), radius = const(14.dp), strokeColor = const(Color.White), strokeWidth = const(2.dp))
-        CircleLayer("charger-current-location", locationSource, color = const(Color(0xFF00695C)), radius = const(8.dp), strokeColor = const(Color.White), strokeWidth = const(3.dp))
+        UserLocationLayers(locationSource)
     }
     LaunchedEffect(mapState) { activeMapState = mapState }
     val waitingForInitialCamera by rememberStationMapCamera(

@@ -195,22 +195,7 @@ private fun StationMapContent(
             strokeWidth = const(2.dp),
             hitPadding = 12.dp
         )
-        CircleLayer(
-            id = "current-location-halo",
-            source = userLocationSource,
-            color = const(Color(0xFF80CBC4)),
-            radius = const(14.dp),
-            strokeColor = const(Color.White),
-            strokeWidth = const(2.dp)
-        )
-        CircleLayer(
-            id = "current-location",
-            source = userLocationSource,
-            color = const(Color(0xFF00695C)),
-            radius = const(8.dp),
-            strokeColor = const(Color.White),
-            strokeWidth = const(3.dp)
-        )
+        UserLocationLayers(userLocationSource)
     }
     LaunchedEffect(mapState) {
         activeMapState = mapState
