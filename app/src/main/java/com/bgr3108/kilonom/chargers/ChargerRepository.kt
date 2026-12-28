@@ -24,6 +24,23 @@ class ChargerRepository(
     private val dao: ChargerCacheDao,
     private val remoteDataSource: ChargerRemoteDataSource = MitecoChargersRemoteDataSource()
 ) {
+    fun pagingChargersInMapArea(filter: ChargerFilter, bounds: StationMapBounds): Flow<PagingData<ChargerListItem>> {
+        require(bounds.isValidSearchArea()) { "Invalid map search area" }
+        require(filter.sortOrder != ChargerSortOrder.DISTANCE) { "Distance sorting is not available in paged map area results" }
+        val args = filter.sqlArgs()
+        return Pager(PagingConfig(pageSize = StationRepository.LIST_PAGE_SIZE, initialLoadSize = StationRepository.INITIAL_LIST_PAGE_SIZE, prefetchDistance = 20)) {
+            dao.pagingChargersInMapArea(args.connectorFilterEnabled, args.connectorCodes, filter.minimumPowerKw,
+                filter.operatorName, bounds.south, bounds.west, bounds.north, bounds.east,
+                if (bounds.crossesAntimeridian) 1 else 0, if (filter.sortOrder == ChargerSortOrder.NAME) 1 else 0)
+        }.flow.map { page -> page.map(ChargerListRow::toListItem) }
+    }
+
+    fun observeChargersInMapArea(filter: ChargerFilter, bounds: StationMapBounds): Flow<List<ChargerListItem>> {
+        require(bounds.isValidSearchArea()) { "Invalid map search area" }
+        require(filter.sortOrder != ChargerSortOrder.DISTANCE) { "Distance sorting requires a location-aware path" }
+        return observeChargersForMap(filter.copy(province = null, municipality = null), bounds, null)
+    }
+
     fun observeMetadata(): Flow<ChargerCacheMetadataEntity?> = dao.observeMetadata()
     fun observeProvinces(): Flow<List<String>> = dao.observeProvinces()
     fun observeMunicipalities(province: String?): Flow<List<String>> = dao.observeMunicipalities(province)

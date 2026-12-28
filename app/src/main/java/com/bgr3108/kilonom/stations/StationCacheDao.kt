@@ -10,6 +10,27 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface StationCacheDao {
+    @Query("""
+        WITH preferred_price AS (
+            SELECT stationId, MIN(visibleFuelPriority) AS priority FROM fuel_station_prices
+            WHERE visibleFuelType = :fuelType GROUP BY stationId
+        )
+        SELECT s.externalId, s.name, s.address, s.municipality, s.province, s.latitude, s.longitude, s.schedule,
+               s.sourceUpdatedAtMillis, p.productCode, p.price, p.productName,
+               1 AS hasSelectedFuel, NULL AS distanceMeters
+        FROM preferred_price best
+        INNER JOIN fuel_station_prices p ON p.stationId = best.stationId
+            AND p.visibleFuelType = :fuelType AND p.visibleFuelPriority = best.priority
+        INNER JOIN fuel_stations s ON s.externalId = p.stationId
+        WHERE s.latitude BETWEEN :south AND :north
+          AND ((:crossesAntimeridian = 0 AND s.longitude BETWEEN :west AND :east)
+            OR (:crossesAntimeridian = 1 AND (s.longitude >= :west OR s.longitude <= :east)))
+        ORDER BY p.price ASC, s.name COLLATE NOCASE
+    """)
+    fun pagingStationsInMapArea(
+        fuelType: String, south: Double, west: Double, north: Double, east: Double, crossesAntimeridian: Int
+    ): PagingSource<Int, StationListItem>
+
     @Query("SELECT * FROM station_cache_metadata WHERE id = 1")
     fun observeMetadata(): Flow<StationCacheMetadataEntity?>
 

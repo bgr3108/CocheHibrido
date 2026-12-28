@@ -133,6 +133,7 @@ sealed interface StationSearchScope {
     data object None : StationSearchScope
     data class Nearby(val origin: StationCoordinates) : StationSearchScope
     data class ManualZone(val province: String, val municipality: String?) : StationSearchScope
+    data class MapArea(val bounds: StationMapBounds, val previousManualZone: ManualZone?) : StationSearchScope
 }
 
 internal fun StationFilter.searchScope(location: StationCoordinates?): StationSearchScope = when {

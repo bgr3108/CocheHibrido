@@ -1,5 +1,8 @@
 package com.bgr3108.kilonom.ui.screens
 
+import androidx.compose.ui.res.stringResource
+import com.bgr3108.kilonom.R
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -126,37 +129,50 @@ internal fun ChargersContent(innerPadding: PaddingValues, viewModel: StationsVie
             ChargerToolbar(
                 viewMode = state.viewMode,
                 activeFilters = !chargerState.filter.isDefault(),
-                summary = if (chargerState.searchScope is StationSearchScope.Nearby) {
-                    "Cerca de mí · ${chargerState.filter.connectorType?.displayName ?: "Todos los conectores"}"
-                } else chargerState.filter.summary(),
+                summary = when (chargerState.searchScope) {
+                    is StationSearchScope.MapArea -> {
+                        val sort = chargerState.filter.sortOrder.takeUnless { it == ChargerSortOrder.DISTANCE } ?: ChargerSortOrder.POWER
+                        stringResource(R.string.stations_map_area, sort.displayName)
+                    }
+                    is StationSearchScope.Nearby -> "Cerca de mí · ${chargerState.filter.connectorType?.displayName ?: "Todos los conectores"}"
+                    else -> chargerState.filter.summary()
+                },
                 onViewMode = viewModel::setViewMode,
                 onFilters = { showFilters = true }
             )
-            when {
-                state.viewMode == StationsViewMode.LIST && chargerState.filter.sortOrder != ChargerSortOrder.DISTANCE -> {
-                    val pagedChargers = viewModel.chargerPaging.collectAsLazyPagingItems()
-                    val loading = pagedChargers.loadState.refresh is LoadState.Loading
-                    when (pagedChargers.itemCount) {
-                        0 -> if (loading) CircularProgressIndicator(
-                            modifier = Modifier.padding(vertical = 24.dp).align(Alignment.CenterHorizontally)
-                        ) else EmptyChargersMessage()
-                        else -> PagedChargerList(
-                            chargers = pagedChargers,
+            if (chargerState.searchScope is StationSearchScope.MapArea) {
+                TextButton(onClick = { viewModel.clearMapArea(StationsContentType.CHARGERS) }) {
+                    Text(stringResource(R.string.stations_leave_map_area))
+                }
+            }
+            when (state.viewMode) {
+                StationsViewMode.LIST -> {
+                    if (chargerState.searchScope is StationSearchScope.MapArea ||
+                        chargerState.filter.sortOrder != ChargerSortOrder.DISTANCE
+                    ) {
+                        val pagedChargers = viewModel.chargerPaging.collectAsLazyPagingItems()
+                        val loading = pagedChargers.loadState.refresh is LoadState.Loading
+                        when (pagedChargers.itemCount) {
+                            0 -> if (loading) CircularProgressIndicator(
+                                modifier = Modifier.padding(vertical = 24.dp).align(Alignment.CenterHorizontally)
+                            ) else EmptyChargersMessage()
+                            else -> PagedChargerList(
+                                chargers = pagedChargers,
+                                onChargerSelected = { selectedCharger = it },
+                                locationFix = state.locationReading?.fix,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    } else {
+                        if (distanceChargers.isEmpty()) EmptyChargersMessage() else ChargerList(
+                            chargers = distanceChargers,
                             onChargerSelected = { selectedCharger = it },
                             locationFix = state.locationReading?.fix,
                             modifier = Modifier.weight(1f)
                         )
                     }
                 }
-                state.viewMode == StationsViewMode.LIST -> {
-                    if (distanceChargers.isEmpty()) EmptyChargersMessage() else ChargerList(
-                        chargers = distanceChargers,
-                        onChargerSelected = { selectedCharger = it },
-                        locationFix = state.locationReading?.fix,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                else -> Box(Modifier.weight(1f).fillMaxWidth()) {
+                StationsViewMode.MAP -> Box(Modifier.weight(1f).fillMaxWidth()) {
                     mapSavedState.SaveableStateProvider(stationMapCameraScopeKey(chargerState.searchScope)) {
                         ChargerMap(
                             mapChargers,
@@ -167,7 +183,9 @@ internal fun ChargersContent(innerPadding: PaddingValues, viewModel: StationsVie
                             { selectedCharger = it },
                             Modifier.fillMaxSize(),
                             locationRequestId = state.locationReading?.requestId ?: 0L,
-                            locationFix = state.locationReading?.fix.takeIf { chargerState.searchScope is StationSearchScope.Nearby }
+                            locationFix = state.locationReading?.fix.takeIf { chargerState.searchScope is StationSearchScope.Nearby },
+                            protectPersonalCamera = chargerState.searchScope.protectNearbyCamera(state.locationReading != null),
+                            onConfirmMapArea = { viewModel.confirmMapArea(StationsContentType.CHARGERS, it) }
                         )
                     }
                     FloatingActionButton(

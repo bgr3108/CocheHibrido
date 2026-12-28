@@ -31,8 +31,15 @@ import kotlin.time.Duration.Companion.milliseconds
 internal fun stationMapCameraScopeKey(scope: StationSearchScope): String = when (scope) {
     StationSearchScope.None -> "none"
     is StationSearchScope.Nearby -> "nearby"
+    is StationSearchScope.MapArea -> scope.previousManualZone?.let(::stationMapCameraScopeKey) ?: "nearby"
     is StationSearchScope.ManualZone -> "manual:${scope.province.length}:${scope.province}:" +
         (scope.municipality?.let { "${it.length}:$it" } ?: "-")
+}
+
+internal fun StationSearchScope.protectNearbyCamera(hasReading: Boolean): Boolean = when (this) {
+    is StationSearchScope.Nearby -> hasReading
+    is StationSearchScope.MapArea -> previousManualZone == null
+    else -> false
 }
 
 /** Keep one camera while List hides Map, but never restore a different manual zone's camera. */

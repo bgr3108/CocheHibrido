@@ -17,6 +17,20 @@ class StationRepository(
     private val dao: StationCacheDao,
     private val remoteDataSource: StationRemoteDataSource = MitecoStationsRemoteDataSource()
 ) {
+    fun pagingStationsInMapArea(filter: StationFilter, bounds: StationMapBounds): Flow<PagingData<StationListItem>> {
+        require(bounds.isValidSearchArea()) { "Invalid map search area" }
+        require(filter.sortOrder != StationSortOrder.DISTANCE) { "Distance sorting is not available in paged map area results" }
+        return Pager(PagingConfig(pageSize = LIST_PAGE_SIZE, initialLoadSize = INITIAL_LIST_PAGE_SIZE, prefetchDistance = 20)) {
+            dao.pagingStationsInMapArea(filter.fuelType.name, bounds.south, bounds.west, bounds.north, bounds.east, if (bounds.crossesAntimeridian) 1 else 0)
+        }.flow.map { page -> page.map { it.copy(productName = filter.fuelType.displayName) } }
+    }
+
+    fun observeStationsInMapArea(filter: StationFilter, bounds: StationMapBounds): Flow<List<StationListItem>> {
+        require(bounds.isValidSearchArea()) { "Invalid map search area" }
+        require(filter.sortOrder != StationSortOrder.DISTANCE) { "Distance sorting requires a location-aware path" }
+        return observeStationsForMap(filter.copy(province = null, municipality = null), bounds)
+    }
+
     fun observeMetadata(): Flow<StationCacheMetadataEntity?> = dao.observeMetadata()
     fun observeProvinces(): Flow<List<String>> = dao.observeProvinces()
     fun observeMunicipalities(province: String?): Flow<List<String>> = dao.observeMunicipalities(province)

@@ -11,6 +11,28 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface ChargerCacheDao {
+    @Query("""
+        SELECT externalId, name, operatorName, address, municipality, province, schedule, latitude, longitude,
+               sourceUpdatedAtMillis, maxPowerKw, connectorTypesEncoded
+        FROM charger_installations i
+        WHERE (:connectorFilterEnabled = 0 OR EXISTS (
+            SELECT 1 FROM charger_connectors c
+            WHERE c.installationId = i.externalId AND c.connectorType IN (:connectorCodes)
+        ))
+          AND (:minimumPowerKw IS NULL OR i.maxPowerKw >= :minimumPowerKw)
+          AND (:operatorName IS NULL OR i.operatorName = :operatorName)
+          AND i.latitude BETWEEN :south AND :north
+          AND ((:crossesAntimeridian = 0 AND i.longitude BETWEEN :west AND :east)
+            OR (:crossesAntimeridian = 1 AND (i.longitude >= :west OR i.longitude <= :east)))
+        ORDER BY CASE WHEN :sortByName = 1 THEN COALESCE(i.operatorName, i.name) END COLLATE NOCASE,
+                 CASE WHEN :sortByName = 0 THEN i.maxPowerKw END DESC, i.name COLLATE NOCASE
+    """)
+    fun pagingChargersInMapArea(
+        connectorFilterEnabled: Int, connectorCodes: List<String>, minimumPowerKw: Double?,
+        operatorName: String?, south: Double, west: Double, north: Double, east: Double,
+        crossesAntimeridian: Int, sortByName: Int
+    ): PagingSource<Int, ChargerListRow>
+
     @Query("SELECT * FROM charger_cache_metadata WHERE id = 1")
     fun observeMetadata(): Flow<ChargerCacheMetadataEntity?>
 

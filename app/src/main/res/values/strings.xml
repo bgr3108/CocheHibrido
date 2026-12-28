@@ -1,4 +1,8 @@
 <resources>
+    <string name="stations_search_this_area">Buscar en esta zona</string>
+    <string name="stations_zoom_to_search_area">Acerca el mapa para buscar en esta zona</string>
+    <string name="stations_map_area">Área del mapa · %1$s</string>
+    <string name="stations_leave_map_area">Volver a la búsqueda anterior</string>
     <string name="vehicle_selection_loading">Preparando catálogo de vehículos…</string>
     <string name="vehicle_selection_failed">No se pudo cargar el catálogo de vehículos.</string>
     <string name="vehicle_selection_retry">Reintentar</string>

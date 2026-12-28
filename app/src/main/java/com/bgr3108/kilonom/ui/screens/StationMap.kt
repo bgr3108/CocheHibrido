@@ -99,7 +99,9 @@ fun StationMap(
     onStationSelected: (StationListItem) -> Unit,
     modifier: Modifier = Modifier,
     locationRequestId: Long = 0,
-    locationFix: StationLocationFix? = null
+    locationFix: StationLocationFix? = null,
+    protectPersonalCamera: Boolean = locationFix != null,
+    onConfirmMapArea: ((StationMapBounds) -> Boolean)? = null
 ) {
     val preparation by produceState<StationMapPreparation>(
         initialValue = StationMapPreparation.Loading,
@@ -113,7 +115,7 @@ fun StationMap(
         StationMapPreparation.Failed -> Box(modifier, contentAlignment = Alignment.Center) {
             Text("No se ha podido cargar el mapa.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        is StationMapPreparation.Ready -> StationMapSaveScope(locationFix != null) { cameraSelection -> StationMapContent(
+        is StationMapPreparation.Ready -> StationMapSaveScope(protectPersonalCamera) { cameraSelection -> StationMapContent(
             preparation = currentPreparation,
             currentLocation = currentLocation,
             initialBounds = initialBounds,
@@ -123,6 +125,8 @@ fun StationMap(
             modifier = modifier,
             locationRequestId = locationRequestId,
             locationFix = locationFix,
+            protectPersonalCamera = protectPersonalCamera,
+            onConfirmMapArea = onConfirmMapArea,
             cameraSelection = cameraSelection
         ) }
     }
@@ -140,6 +144,8 @@ private fun StationMapContent(
     modifier: Modifier,
     locationRequestId: Long,
     locationFix: StationLocationFix?,
+    protectPersonalCamera: Boolean,
+    onConfirmMapArea: ((StationMapBounds) -> Boolean)?,
     cameraSelection: NearbyCameraSelection
 ) {
     val stationsById by rememberUpdatedState(preparation.stationsById)
@@ -203,7 +209,7 @@ private fun StationMapContent(
     val waitingForInitialCamera by rememberStationMapCamera(
         mapState, initialBounds, waitForInitialCamera, currentLocation, locationRequestId, locationFix, cameraSelection
     )
-    RecordManualCamera(mapState, cameraSelection, locationFix != null)
+    RecordManualCamera(mapState, cameraSelection, protectPersonalCamera)
     LaunchedEffect(mapState) {
         snapshotFlow {
             if (waitingForInitialCamera || mapState.isCameraMoving) null
@@ -289,6 +295,10 @@ private fun StationMapContent(
                 }
             }
         )
+        if (loadState == StationMapLoadState.READY && onConfirmMapArea != null) {
+            MapAreaPrompt(mapState, waitingForInitialCamera, onConfirmMapArea,
+                Modifier.align(Alignment.TopCenter).padding(12.dp))
+        }
         stationMapStatusMessage(loadState)?.let { message ->
             Text(
                 message,

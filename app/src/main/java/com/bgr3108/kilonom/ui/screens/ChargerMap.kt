@@ -71,7 +71,9 @@ fun ChargerMap(
     onChargerSelected: (ChargerListItem) -> Unit,
     modifier: Modifier = Modifier,
     locationRequestId: Long = 0,
-    locationFix: StationLocationFix? = null
+    locationFix: StationLocationFix? = null,
+    protectPersonalCamera: Boolean = locationFix != null,
+    onConfirmMapArea: ((StationMapBounds) -> Boolean)? = null
 ) {
     val mapPreparation by produceState<ChargerMapPreparation>(
         initialValue = ChargerMapPreparation.Loading,
@@ -86,7 +88,7 @@ fun ChargerMap(
         ChargerMapPreparation.Failed -> Box(modifier, contentAlignment = Alignment.Center) {
             Text("No se ha podido cargar el mapa de cargadores.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        is ChargerMapPreparation.Ready -> StationMapSaveScope(locationFix != null) { cameraSelection -> ChargerMapContent(
+        is ChargerMapPreparation.Ready -> StationMapSaveScope(protectPersonalCamera) { cameraSelection -> ChargerMapContent(
                 preparation = preparation,
                 currentLocation = currentLocation,
                 initialBounds = initialBounds,
@@ -96,6 +98,8 @@ fun ChargerMap(
                 modifier = modifier,
                 locationRequestId = locationRequestId,
                 locationFix = locationFix,
+                protectPersonalCamera = protectPersonalCamera,
+                onConfirmMapArea = onConfirmMapArea,
                 cameraSelection = cameraSelection
             ) }
     }
@@ -113,6 +117,8 @@ private fun ChargerMapContent(
     modifier: Modifier,
     locationRequestId: Long,
     locationFix: StationLocationFix?,
+    protectPersonalCamera: Boolean,
+    onConfirmMapArea: ((StationMapBounds) -> Boolean)?,
     cameraSelection: NearbyCameraSelection
 ) {
     val chargersById by rememberUpdatedState(preparation.chargersById)
@@ -145,7 +151,7 @@ private fun ChargerMapContent(
     val waitingForInitialCamera by rememberStationMapCamera(
         mapState, initialBounds, waitForInitialCamera, currentLocation, locationRequestId, locationFix, cameraSelection
     )
-    RecordManualCamera(mapState, cameraSelection, locationFix != null)
+    RecordManualCamera(mapState, cameraSelection, protectPersonalCamera)
     LaunchedEffect(mapState) {
         snapshotFlow {
             if (waitingForInitialCamera || mapState.isCameraMoving) null
@@ -198,6 +204,10 @@ private fun ChargerMapContent(
                 }
             }
         )
+        if (loadState == StationMapLoadState.READY && onConfirmMapArea != null) {
+            MapAreaPrompt(mapState, waitingForInitialCamera, onConfirmMapArea,
+                Modifier.align(Alignment.TopCenter).padding(12.dp))
+        }
         stationMapStatusMessage(loadState)?.let { Text(it, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.align(Alignment.Center).padding(16.dp)) }
     }
 }

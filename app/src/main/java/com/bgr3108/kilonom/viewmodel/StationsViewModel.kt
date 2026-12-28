@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
@@ -75,6 +76,8 @@ class StationsViewModel(
     private val chargerRefreshSucceeded = MutableStateFlow(false)
     private val stationMapViewport = MutableStateFlow<StationMapBounds?>(null)
     private val chargerMapViewport = MutableStateFlow<StationMapBounds?>(null)
+    private val stationMapArea = MutableStateFlow<StationSearchScope.MapArea?>(null)
+    private val chargerMapArea = MutableStateFlow<StationSearchScope.MapArea?>(null)
     private val locationIntroVisible = MutableStateFlow(false)
     private val locationPermissionRequested = MutableStateFlow(false)
     private var stationEntryHandled = false
@@ -100,12 +103,12 @@ class StationsViewModel(
         elapsedRealtime = elapsedRealtime
     )
 
-    private val stationSearchScope = combine(filter, currentLocation) { activeFilter, location ->
-        activeFilter.stationSearchScope(location)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), filter.value.stationSearchScope(null))
-    private val chargerSearchScope = combine(chargerFilter, currentLocation) { activeFilter, location ->
-        activeFilter.chargerSearchScope(location)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), chargerFilter.value.chargerSearchScope(null))
+    private val stationSearchScope = combine(filter, currentLocation, stationMapArea) { activeFilter, location, area ->
+        area ?: activeFilter.stationSearchScope(location)
+    }.distinctUntilChanged()
+    private val chargerSearchScope = combine(chargerFilter, currentLocation, chargerMapArea) { activeFilter, location, area ->
+        area ?: activeFilter.chargerSearchScope(location)
+    }.distinctUntilChanged()
 
     val metadata: StateFlow<StationCacheMetadataEntity?> = repository.observeMetadata()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -113,12 +116,14 @@ class StationsViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     fun observeMunicipalities(province: String?): Flow<List<String>> = repository.observeMunicipalities(province)
 
-    private val stationSearchInput = combine(contentType, filter, currentLocation, viewMode) { type, activeFilter, location, mode ->
-        SearchInput(type, activeFilter, location, mode, activeFilter.stationSearchScope(location))
-    }
-    private val chargerSearchInput = combine(contentType, chargerFilter, currentLocation, viewMode) { type, activeFilter, location, mode ->
-        ChargerSearchInput(type, activeFilter, location, mode, activeFilter.chargerSearchScope(location))
-    }
+    private val stationSearchInput = combine(contentType, filter, currentLocation, viewMode, stationMapArea) { type, activeFilter, location, mode, area ->
+        SearchInput(type, if (area == null) activeFilter else activeFilter.forMapArea(),
+            location.takeIf { area == null }, mode, area ?: activeFilter.stationSearchScope(location))
+    }.distinctUntilChanged()
+    private val chargerSearchInput = combine(contentType, chargerFilter, currentLocation, viewMode, chargerMapArea) { type, activeFilter, location, mode, area ->
+        ChargerSearchInput(type, if (area == null) activeFilter else activeFilter.forMapArea(),
+            location.takeIf { area == null }, mode, area ?: activeFilter.chargerSearchScope(location))
+    }.distinctUntilChanged()
 
     // One candidate query per active filter/origin; pan, zoom and List/Map do not restart it.
     private val nearbyStationSelection = stationSearchInput.map { input ->
@@ -137,14 +142,17 @@ class StationsViewModel(
         else chargerRepository.observeNearbyChargerSelection(input.filter, input.origin).map { NearbySelection(input, it) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** Paging exists only for a selected province; no PagingSource is ever national by default. */
-    val stationPaging: Flow<PagingData<StationListItem>> = combine(contentType, filter, stationSearchScope) { type, activeFilter, scope ->
-        StationPagingInput(type, activeFilter, scope)
-    }.flatMapLatest { input ->
-        if (shouldLoadFuelResults(input.contentType, input.scope) && input.scope is StationSearchScope.ManualZone) {
-            repository.pagingStations(input.filter)
+    /** A Pager requires a province or a confirmed rectangle. */
+    val stationPaging: Flow<PagingData<StationListItem>> = stationSearchInput.map { input ->
+        StationPagingInput(input.contentType, input.filter, input.scope)
+    }.distinctUntilChanged().flatMapLatest { input ->
+        if (input.contentType != StationsContentType.FUEL) return@flatMapLatest flowOf(PagingData.empty())
+        when (val scope = input.scope) {
+            is StationSearchScope.MapArea -> repository.pagingStationsInMapArea(input.filter, scope.bounds)
+                .onStart { emit(PagingData.empty()) }
+            is StationSearchScope.ManualZone -> repository.pagingStations(input.filter).onStart { emit(PagingData.empty()) }
+            else -> flowOf(PagingData.empty())
         }
-        else flowOf(PagingData.empty())
     }.cachedIn(viewModelScope)
 
     /** Nearby and manual distance lists keep their existing non-paged behaviour. */
@@ -159,7 +167,7 @@ class StationsViewModel(
             is StationSearchScope.ManualZone -> if (input.filter.sortOrder == StationSortOrder.DISTANCE) {
                 repository.observeStations(input.filter, input.location)
             } else flowOf(emptyList())
-            StationSearchScope.None -> flowOf(emptyList())
+            is StationSearchScope.MapArea, StationSearchScope.None -> flowOf(emptyList())
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -177,11 +185,15 @@ class StationsViewModel(
         }
         val viewport = requireNotNull(input.viewport)
         when (val scope = input.scope) {
+            is StationSearchScope.MapArea -> observeMapArea(scope.bounds, viewport) {
+                repository.observeStationsForMap(input.filter, it)
+            }
             is StationSearchScope.ManualZone -> repository.observeStationsForMap(input.filter, viewport, input.location)
+                .onStart { emit(emptyList()) }
             is StationSearchScope.Nearby -> {
                 val radius = input.nearbyRadiusKm
                     ?: return@flatMapLatest flowOf(emptyList())
-                repository.observeNearbyStationsForMap(input.filter, scope.origin, viewport, radius)
+                repository.observeNearbyStationsForMap(input.filter, scope.origin, viewport, radius).onStart { emit(emptyList()) }
             }
             StationSearchScope.None -> flowOf(emptyList())
         }
@@ -189,9 +201,9 @@ class StationsViewModel(
 
     /** Manual scopes are framed from one aggregate row before MapLibre emits its first viewport. */
     val stationMapInitialBounds: StateFlow<ScopedMapBounds?> = combine(
-        contentType, filter, viewMode
-    ) { type, activeFilter, mode ->
-        SearchInput(type, activeFilter, null, mode, activeFilter.stationSearchScope(null))
+        contentType, filter, viewMode, stationMapArea
+    ) { type, activeFilter, mode, area ->
+        SearchInput(type, activeFilter, null, mode, area ?: activeFilter.stationSearchScope(null))
     }.flatMapLatest { input ->
         if (input.contentType == StationsContentType.FUEL && input.mode == StationsViewMode.MAP &&
             input.scope is StationSearchScope.ManualZone
@@ -206,13 +218,16 @@ class StationsViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     fun observeChargerMunicipalities(province: String?): Flow<List<String>> = chargerRepository.observeMunicipalities(province)
 
-    val chargerPaging: Flow<PagingData<ChargerListItem>> = combine(contentType, chargerFilter, chargerSearchScope) { type, activeFilter, scope ->
-        ChargerPagingInput(type, activeFilter, scope)
-    }.flatMapLatest { input ->
-        if (shouldLoadChargerResults(input.contentType, input.scope) && input.scope is StationSearchScope.ManualZone) {
-            chargerRepository.pagingChargers(input.filter)
+    val chargerPaging: Flow<PagingData<ChargerListItem>> = chargerSearchInput.map { input ->
+        ChargerPagingInput(input.contentType, input.filter, input.scope)
+    }.distinctUntilChanged().flatMapLatest { input ->
+        if (input.contentType != StationsContentType.CHARGERS) return@flatMapLatest flowOf(PagingData.empty())
+        when (val scope = input.scope) {
+            is StationSearchScope.MapArea -> chargerRepository.pagingChargersInMapArea(input.filter, scope.bounds)
+                .onStart { emit(PagingData.empty()) }
+            is StationSearchScope.ManualZone -> chargerRepository.pagingChargers(input.filter).onStart { emit(PagingData.empty()) }
+            else -> flowOf(PagingData.empty())
         }
-        else flowOf(PagingData.empty())
     }.cachedIn(viewModelScope)
 
     val chargers: StateFlow<List<ChargerListItem>> = chargerSearchInput.flatMapLatest { input ->
@@ -226,7 +241,7 @@ class StationsViewModel(
             is StationSearchScope.ManualZone -> if (input.filter.sortOrder == ChargerSortOrder.DISTANCE) {
                 chargerRepository.observeChargers(input.filter, input.location)
             } else flowOf(emptyList())
-            StationSearchScope.None -> flowOf(emptyList())
+            is StationSearchScope.MapArea, StationSearchScope.None -> flowOf(emptyList())
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -243,20 +258,24 @@ class StationsViewModel(
         }
         val viewport = requireNotNull(input.viewport)
         when (val scope = input.scope) {
+            is StationSearchScope.MapArea -> observeMapArea(scope.bounds, viewport) {
+                chargerRepository.observeChargersForMap(input.filter, it, null)
+            }
             is StationSearchScope.ManualZone -> chargerRepository.observeChargersForMap(input.filter, viewport, input.location)
+                .onStart { emit(emptyList()) }
             is StationSearchScope.Nearby -> {
                 val radius = input.nearbyRadiusKm
                     ?: return@flatMapLatest flowOf(emptyList())
-                chargerRepository.observeNearbyChargersForMap(input.filter, scope.origin, viewport, radius)
+                chargerRepository.observeNearbyChargersForMap(input.filter, scope.origin, viewport, radius).onStart { emit(emptyList()) }
             }
             StationSearchScope.None -> flowOf(emptyList())
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val chargerMapInitialBounds: StateFlow<ScopedMapBounds?> = combine(
-        contentType, chargerFilter, viewMode
-    ) { type, activeFilter, mode ->
-        ChargerSearchInput(type, activeFilter, null, mode, activeFilter.chargerSearchScope(null))
+        contentType, chargerFilter, viewMode, chargerMapArea
+    ) { type, activeFilter, mode, area ->
+        ChargerSearchInput(type, activeFilter, null, mode, area ?: activeFilter.chargerSearchScope(null))
     }.flatMapLatest { input ->
         if (input.contentType == StationsContentType.CHARGERS && input.mode == StationsViewMode.MAP &&
             input.scope is StationSearchScope.ManualZone
@@ -448,32 +467,46 @@ class StationsViewModel(
     }
 
     fun applyFilter(newFilter: StationFilter) {
+        if (newFilter.province != filter.value.province || newFilter.municipality != filter.value.municipality) {
+            stationMapArea.value = null
+        }
         val hasLocation = locationReading.value != null
         val wasNearby = filter.value.province == null && hasLocation
         filter.value = normalizeStationFilterForScope(newFilter, wasNearby, hasLocation)
         saveSelections()
     }
     fun resetFilters() {
+        stationMapArea.value = null
         filter.value = if (locationReading.value != null) StationFilter(sortOrder = StationSortOrder.DISTANCE) else StationFilter()
         saveSelections()
     }
     fun useNearbyStations() {
-        locationReading.value?.let { filter.value = filter.value.copy(province = null, municipality = null, sortOrder = StationSortOrder.DISTANCE) }
+        locationReading.value?.let {
+            filter.value = filter.value.copy(province = null, municipality = null, sortOrder = StationSortOrder.DISTANCE)
+            stationMapArea.value = null
+        }
         saveSelections()
     }
 
     fun applyChargerFilter(newFilter: ChargerFilter) {
+        if (newFilter.province != chargerFilter.value.province || newFilter.municipality != chargerFilter.value.municipality) {
+            chargerMapArea.value = null
+        }
         val hasLocation = locationReading.value != null
         val wasNearby = chargerFilter.value.province == null && hasLocation
         chargerFilter.value = normalizeChargerFilterForScope(newFilter, wasNearby, hasLocation)
         saveSelections()
     }
     fun resetChargerFilters() {
+        chargerMapArea.value = null
         chargerFilter.value = if (locationReading.value != null) ChargerFilter(sortOrder = ChargerSortOrder.DISTANCE) else ChargerFilter()
         saveSelections()
     }
     fun useNearbyChargers() {
-        locationReading.value?.let { chargerFilter.value = chargerFilter.value.copy(province = null, municipality = null, sortOrder = ChargerSortOrder.DISTANCE) }
+        locationReading.value?.let {
+            chargerFilter.value = chargerFilter.value.copy(province = null, municipality = null, sortOrder = ChargerSortOrder.DISTANCE)
+            chargerMapArea.value = null
+        }
         saveSelections()
     }
     fun setViewMode(mode: StationsViewMode) {
@@ -491,6 +524,25 @@ class StationsViewModel(
 
     fun updateChargerMapViewport(bounds: StationMapBounds) {
         if (bounds.isValid()) chargerMapViewport.value = bounds
+    }
+
+    fun confirmMapArea(source: StationsContentType, confirmedBounds: StationMapBounds? = null): Boolean {
+        if (!isCurrentLocationDestination(source, StationsViewMode.MAP)) return false
+        val fuel = source == StationsContentType.FUEL
+        val viewport = confirmedBounds ?: (if (fuel) stationMapViewport else chargerMapViewport).value ?: return false
+        if (!viewport.isValidSearchArea()) return false
+        val area = if (fuel) stationMapArea else chargerMapArea
+        val location = locationReading.value?.fix?.coordinates
+        val previous = if (fuel) filter.value.stationSearchScope(location)
+            else chargerFilter.value.chargerSearchScope(location)
+        if (area.value == null && previous == StationSearchScope.None) return false
+        val manualZone = if (area.value != null) area.value?.previousManualZone else previous as? StationSearchScope.ManualZone
+        area.value = StationSearchScope.MapArea(viewport, manualZone)
+        return true
+    }
+
+    fun clearMapArea(source: StationsContentType) {
+        if (source == StationsContentType.FUEL) stationMapArea.value = null else chargerMapArea.value = null
     }
 
     /** The fix and the opaque camera request ID live only in memory. */
@@ -551,6 +603,25 @@ internal fun stationRefreshErrorMessage(error: Throwable): String = when {
         listOf("CSV", "RIPREE", "MITECO", "Descarga").any { error.message.orEmpty().contains(it) } ->
         "Los datos recibidos no son válidos. Inténtalo de nuevo más tarde."
     else -> "No se pudieron actualizar los datos. Inténtalo de nuevo."
+}
+
+private fun StationFilter.forMapArea() = copy(province = null, municipality = null, sortOrder = StationSortOrder.PRICE)
+
+private fun ChargerFilter.forMapArea() = copy(
+    province = null, municipality = null,
+    sortOrder = if (sortOrder == ChargerSortOrder.DISTANCE) ChargerSortOrder.POWER else sortOrder
+)
+
+private fun <T> observeMapArea(
+    area: StationMapBounds, viewport: StationMapBounds, query: (StationMapBounds) -> Flow<List<T>>
+): Flow<List<T>> {
+    val parts = area.intersectViewport(viewport)
+    return when (parts.size) {
+        0 -> flowOf(emptyList())
+        1 -> query(parts.single()).onStart { emit(emptyList()) }
+        else -> combine(query(parts[0]), query(parts[1])) { first, second -> first + second }
+            .onStart { emit(emptyList()) }
+    }
 }
 
 /** Bounds belong to the query scope that produced them, never to the next selected province. */

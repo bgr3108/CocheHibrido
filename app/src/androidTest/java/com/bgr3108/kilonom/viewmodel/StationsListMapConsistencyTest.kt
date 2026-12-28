@@ -3,6 +3,9 @@ package com.bgr3108.kilonom.viewmodel
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import androidx.paging.PagingData
+import androidx.paging.PagingDataEvent
+import androidx.paging.PagingDataPresenter
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -26,6 +29,8 @@ import com.bgr3108.kilonom.stations.StationCoordinates
 import com.bgr3108.kilonom.stations.StationFilter
 import com.bgr3108.kilonom.stations.StationFuelType
 import com.bgr3108.kilonom.stations.StationListItem
+import com.bgr3108.kilonom.stations.StationLocationAccess
+import com.bgr3108.kilonom.stations.StationLocationFix
 import com.bgr3108.kilonom.stations.StationMapBounds
 import com.bgr3108.kilonom.stations.StationMapBoundsRow
 import com.bgr3108.kilonom.stations.StationSearchScope
@@ -40,6 +45,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -62,6 +68,92 @@ class StationsListMapConsistencyTest {
     private val wholeArea = StationMapBounds(39.99, -3.1, 40.5, -2.9)
     private val distantArea = StationMapBounds(40.17, -3.05, 40.23, -2.95)
     private val closeArea = StationMapBounds(40.0, -3.05, 40.1, -2.95)
+
+    @Test fun leavingMapAreaRestoresNearbyAndItsAdaptiveRadius() = runBlocking {
+        withFixture(List(12) { 5.0 } + 22.0) { f ->
+            val vm = f.viewModel()
+            f.collectResults(this, vm)
+            onMain {
+                vm.updateCurrentLocation(StationLocationFix(origin, 500f, StationLocationAccess.APPROXIMATE, 1L), 1L)
+                vm.setViewMode(StationsViewMode.MAP)
+                vm.updateStationMapViewport(distantArea)
+                assertTrue(vm.confirmMapArea(StationsContentType.FUEL))
+            }
+            val areaResult = await { vm.mapStations.first { it.isNotEmpty() } }.single()
+            assertEquals(id(12), areaResult.externalId)
+            assertNull(areaResult.distanceMeters)
+            onMain {
+                vm.clearMapArea(StationsContentType.FUEL)
+                vm.setViewMode(StationsViewMode.LIST)
+            }
+            assertEquals(StationSearchScope.Nearby(origin),
+                await { vm.uiState.first { it.searchScope is StationSearchScope.Nearby } }.searchScope)
+            assertEquals((0 until 12).map(::id).toSet(),
+                await { vm.stations.first { it.isNotEmpty() } }.map(StationListItem::externalId).toSet())
+            assertEquals(0, f.remoteCalls)
+        }
+    }
+
+    @Test fun confirmedMapAreasAreIndependentAndFeedTheRepositoryPagers() = runBlocking {
+        withFixture(List(12) { 5.0 } + 22.0) { f ->
+            val handle = SavedStateHandle()
+            val vm = f.viewModel(handle)
+            f.collectResults(this, vm)
+            val fuelPages = presented(vm.stationPaging, f.collectors, StationListItem::externalId)
+            val chargerPages = presented(vm.chargerPaging, f.collectors) { it.externalId }
+            onMain {
+                vm.applyFilter(StationFilter(province = "MADRID", municipality = "Madrid"))
+                vm.applyChargerFilter(ChargerFilter(province = "MADRID", connectorType = ChargerConnectorType.CCS_COMBO_2))
+                vm.setViewMode(StationsViewMode.MAP)
+                vm.updateStationMapViewport(closeArea)
+                assertTrue(vm.confirmMapArea(StationsContentType.FUEL))
+            }
+            val closeIds = (0 until 12).map(::id).toSet()
+            await { fuelPages.first { it.toSet() == closeIds } }
+            await { vm.mapStations.first { it.map(StationListItem::externalId).toSet() == closeIds } }
+            onMain { vm.updateStationMapViewport(distantArea) }
+            await { vm.mapStations.first { it.isEmpty() } }
+            assertEquals(closeIds, fuelPages.value.toSet())
+            onMain {
+                assertTrue(vm.confirmMapArea(StationsContentType.FUEL))
+                vm.updateStationMapViewport(closeArea)
+                assertTrue(vm.confirmMapArea(StationsContentType.FUEL))
+                vm.updateStationMapViewport(distantArea)
+                assertTrue(vm.confirmMapArea(StationsContentType.FUEL))
+            }
+            await { fuelPages.first { it == listOf(id(12)) } }
+            await { vm.mapStations.first { it.map(StationListItem::externalId) == listOf(id(12)) } }
+            onMain {
+                vm.applyFilter(StationFilter(province = "MADRID", municipality = "Madrid", fuelType = StationFuelType.DIESEL))
+                vm.selectContentType(StationsContentType.CHARGERS)
+                vm.updateChargerMapViewport(wholeArea)
+                assertTrue(vm.confirmMapArea(StationsContentType.CHARGERS))
+                vm.setViewMode(StationsViewMode.LIST)
+            }
+            await { chargerPages.first { it == listOf(id(12)) } }
+            onMain { vm.selectContentType(StationsContentType.FUEL) }
+            await { fuelPages.first { it == listOf(id(12)) } }
+            assertEquals("MADRID", await { vm.uiState.first { it.searchScope is StationSearchScope.MapArea } }.filter.province)
+            assertEquals(StationFuelType.DIESEL, await { vm.uiState.first { it.filter.fuelType == StationFuelType.DIESEL } }.filter.fuelType)
+            assertTrue(handle.keys().none { it.contains("area", ignoreCase = true) })
+            onMain { vm.clearMapArea(StationsContentType.FUEL) }
+            assertEquals(StationSearchScope.ManualZone("MADRID", "Madrid"),
+                await { vm.uiState.first { it.searchScope is StationSearchScope.ManualZone } }.searchScope)
+            assertEquals(0, f.remoteCalls)
+        }
+    }
+
+    private fun <T : Any> CoroutineScope.presented(
+        pages: Flow<PagingData<T>>, jobs: MutableList<Job>, id: (T) -> String
+    ): MutableStateFlow<List<String>> {
+        val result = MutableStateFlow(emptyList<String>())
+        val presenter = object : PagingDataPresenter<T>() {
+            override suspend fun presentPagingDataEvent(event: PagingDataEvent<T>) = Unit
+        }
+        presenter.addOnPagesUpdatedListener { result.value = presenter.snapshot().items.map(id) }
+        jobs += launch { pages.collectLatest(presenter::collectFrom) }
+        return result
+    }
 
     @Test fun restoredMapUsesOneViewportSubscriptionAndNoFullProvinceQuery() = runBlocking {
         withFixture(listOf(5.0)) { f ->

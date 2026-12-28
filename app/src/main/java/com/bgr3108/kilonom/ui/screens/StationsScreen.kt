@@ -160,37 +160,49 @@ private fun FuelStationsContent(innerPadding: PaddingValues, viewModel: Stations
             StationToolbar(
                 viewMode = state.viewMode,
                 hasActiveFilters = !state.filter.isDefault(),
-                filterSummary = if (state.searchScope is StationSearchScope.Nearby) {
-                    "Cerca de mí · ${state.filter.fuelType.displayName}"
-                } else state.filter.summary(),
+                filterSummary = when (state.searchScope) {
+                    is StationSearchScope.MapArea -> {
+                        stringResource(R.string.stations_map_area, "${state.filter.fuelType.displayName} · ${StationSortOrder.PRICE.displayName}")
+                    }
+                    is StationSearchScope.Nearby -> "Cerca de mí · ${state.filter.fuelType.displayName}"
+                    else -> state.filter.summary()
+                },
                 onViewModeSelected = viewModel::setViewMode,
                 onFiltersClick = { showFilters = true }
             )
-            when {
-                state.viewMode == StationsViewMode.LIST && state.filter.sortOrder == StationSortOrder.PRICE -> {
-                    val pagedStations = viewModel.stationPaging.collectAsLazyPagingItems()
-                    val loading = pagedStations.loadState.refresh is LoadState.Loading
-                    when (pagedStations.itemCount) {
-                        0 -> if (loading) CircularProgressIndicator(
-                            modifier = Modifier.padding(vertical = 24.dp).align(Alignment.CenterHorizontally)
-                        ) else EmptyStationsMessage()
-                        else -> PagedStationList(
-                            stations = pagedStations,
+            if (state.searchScope is StationSearchScope.MapArea) {
+                TextButton(onClick = { viewModel.clearMapArea(StationsContentType.FUEL) }) {
+                    Text(stringResource(R.string.stations_leave_map_area))
+                }
+            }
+            when (state.viewMode) {
+                StationsViewMode.LIST -> {
+                    if (state.searchScope is StationSearchScope.MapArea ||
+                        state.filter.sortOrder == StationSortOrder.PRICE
+                    ) {
+                        val pagedStations = viewModel.stationPaging.collectAsLazyPagingItems()
+                        val loading = pagedStations.loadState.refresh is LoadState.Loading
+                        when (pagedStations.itemCount) {
+                            0 -> if (loading) CircularProgressIndicator(
+                                modifier = Modifier.padding(vertical = 24.dp).align(Alignment.CenterHorizontally)
+                            ) else EmptyStationsMessage()
+                            else -> PagedStationList(
+                                stations = pagedStations,
+                                onStationSelected = { selectedStation = it },
+                                locationFix = state.locationReading?.fix,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    } else {
+                        if (distanceStations.isEmpty()) EmptyStationsMessage() else StationList(
+                            stations = distanceStations,
                             onStationSelected = { selectedStation = it },
                             locationFix = state.locationReading?.fix,
                             modifier = Modifier.weight(1f)
                         )
                     }
                 }
-                state.viewMode == StationsViewMode.LIST -> {
-                    if (distanceStations.isEmpty()) EmptyStationsMessage() else StationList(
-                        stations = distanceStations,
-                        onStationSelected = { selectedStation = it },
-                        locationFix = state.locationReading?.fix,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                else -> Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                StationsViewMode.MAP -> Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     mapSavedState.SaveableStateProvider(stationMapCameraScopeKey(state.searchScope)) {
                         StationMap(
                             stations = mapStations,
@@ -201,7 +213,9 @@ private fun FuelStationsContent(innerPadding: PaddingValues, viewModel: Stations
                             onStationSelected = { selectedStation = it },
                             modifier = Modifier.fillMaxSize(),
                             locationRequestId = state.locationReading?.requestId ?: 0L,
-                            locationFix = state.locationReading?.fix.takeIf { state.searchScope is StationSearchScope.Nearby }
+                            locationFix = state.locationReading?.fix.takeIf { state.searchScope is StationSearchScope.Nearby },
+                            protectPersonalCamera = state.searchScope.protectNearbyCamera(state.locationReading != null),
+                            onConfirmMapArea = { viewModel.confirmMapArea(StationsContentType.FUEL, it) }
                         )
                     }
                     FloatingActionButton(
