@@ -4,7 +4,8 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.WindowManager
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -192,12 +194,14 @@ class MapCameraRestorationTest {
                     val fix = location?.takeIf { protectPersonalCamera }?.let {
                         StationLocationFix(it, 20f, StationLocationAccess.PRECISE, 1)
                     }
+                    // Compare bounds at the same map size even if the test window reapplies system insets.
+                    val mapModifier = Modifier.fillMaxWidth().height(760.dp)
                     if (charger) ChargerMap(
                         if (dataRevision == 0) emptyList() else listOf(CHARGER.copy(maxPowerKw = dataRevision.toDouble())),
-                        location, frame.forScope(scope), scope is StationSearchScope.ManualZone, ::onViewport, {}, Modifier.fillMaxSize(), requestId, fix)
+                        location, frame.forScope(scope), scope is StationSearchScope.ManualZone, ::onViewport, {}, mapModifier, requestId, fix)
                     else StationMap(
                         if (dataRevision == 0) emptyList() else listOf(STATION.copy(price = dataRevision.toDouble())),
-                        location, frame.forScope(scope), scope is StationSearchScope.ManualZone, ::onViewport, {}, Modifier.fillMaxSize(), requestId, fix)
+                        location, frame.forScope(scope), scope is StationSearchScope.ManualZone, ::onViewport, {}, mapModifier, requestId, fix)
                 } else Text("Lista aislada")
             }
         }
@@ -226,12 +230,12 @@ class MapCameraRestorationTest {
         suspend fun awaitInitialCamera() {
             val target = (scope as? StationSearchScope.Nearby)?.origin?.let(::userLocationCamera)
                 ?: checkNotNull(frame.forScope(scope)).toMapCameraPosition()
-            awaitCamera { abs(it[1] - target.target.longitude) < 0.001 && abs(it[2] - target.target.latitude) < 0.001 && abs(it[4] - target.zoom) < 0.01 }
+            awaitCamera { abs(it[1] - target.center.longitude) < 0.001 && abs(it[2] - target.center.latitude) < 0.001 && abs(it[4] - target.zoom) < 0.01 }
             awaitIdle()
         }
         suspend fun awaitTarget(bounds: StationMapBounds) {
             val target = bounds.toMapCameraPosition()
-            awaitCamera { abs(it[1] - target.target.longitude) < 0.001 && abs(it[2] - target.target.latitude) < 0.001 && abs(it[4] - target.zoom) < 0.01 }
+            awaitCamera { abs(it[1] - target.center.longitude) < 0.001 && abs(it[2] - target.center.latitude) < 0.001 && abs(it[4] - target.zoom) < 0.01 }
             awaitIdle()
         }
         suspend fun awaitIdle() {
@@ -271,8 +275,8 @@ class MapCameraRestorationTest {
         }
         fun cameras(value: Any?): List<List<Double>> = when (value) {
             is Map<*, *> -> value.values.flatMap(::cameras)
-            is List<*> -> if (value.size == 5 && value.all { it is Double }) {
-                listOf(value.map { it as Double })
+            is List<*> -> if ((value.size == 5 || value.size == 9) && value.all { it is Double }) {
+                listOf(value.take(5).map { it as Double })
             } else value.flatMap(::cameras)
             else -> emptyList()
         }
@@ -283,28 +287,41 @@ class MapCameraRestorationTest {
         suspend fun gesture(scenario: ActivityScenario<OperationTestActivity>, zoom: Boolean) {
             var centerX = 0f
             var centerY = 0f
-            scenario.onActivity { centerX = it.window.decorView.width / 2f; centerY = it.window.decorView.height / 2f }
+            scenario.onActivity {
+                val decor = it.window.decorView
+                val origin = IntArray(2)
+                decor.getLocationOnScreen(origin)
+                centerX = origin[0] + decor.width / 2f
+                centerY = origin[1] + decor.height / 2f
+            }
+            val initialSpread = centerY * 0.25f
+            val finalSpread = centerY * 0.65f
             val down = SystemClock.uptimeMillis()
-            fun touch(action: Int, x: Float, spread: Float = 0f) {
+            fun touch(action: Int, x: Float, y: Float = centerY, spread: Float = 0f) {
                 val count = if (spread > 0) 2 else 1
                 val properties = Array(count) { index -> MotionEvent.PointerProperties().apply { id = index; toolType = MotionEvent.TOOL_TYPE_FINGER } }
                 val coordinates = Array(count) { index -> MotionEvent.PointerCoords().apply {
-                    this.x = x + if (index == 0) -spread else spread
-                    y = centerY; pressure = 1f; size = 1f
+                    this.x = x
+                    this.y = y + if (index == 0) -spread else spread
+                    pressure = 1f; size = 1f
                 } }
                 val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, count, properties, coordinates,
                     0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
                 try { InstrumentationRegistry.getInstrumentation().sendPointerSync(event) } finally { event.recycle() }
             }
-            touch(MotionEvent.ACTION_DOWN, if (zoom) centerX - 90f else centerX)
-            if (zoom) touch(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), centerX, 90f)
-            repeat(20) { index ->
-                touch(MotionEvent.ACTION_MOVE, if (zoom) centerX else centerX + (index + 1) * 12f,
-                    if (zoom) 90f + (index + 1) * 6f else 0f)
+            touch(MotionEvent.ACTION_DOWN, centerX, if (zoom) centerY - initialSpread else centerY)
+            if (zoom) {
+                delay(20.milliseconds)
+                touch(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), centerX, spread = initialSpread)
                 delay(20.milliseconds)
             }
-            if (zoom) touch(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), centerX, 210f)
-            touch(MotionEvent.ACTION_UP, if (zoom) centerX - 210f else centerX + 240f)
+            repeat(20) { index ->
+                touch(MotionEvent.ACTION_MOVE, if (zoom) centerX else centerX + (index + 1) * 12f,
+                    spread = if (zoom) initialSpread + (finalSpread - initialSpread) * (index + 1) / 20f else 0f)
+                delay(20.milliseconds)
+            }
+            if (zoom) touch(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), centerX, spread = finalSpread)
+            touch(MotionEvent.ACTION_UP, if (zoom) centerX else centerX + 240f, if (zoom) centerY - finalSpread else centerY)
         }
     }
 }

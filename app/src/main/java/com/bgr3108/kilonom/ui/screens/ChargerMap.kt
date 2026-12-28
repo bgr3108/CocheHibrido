@@ -54,7 +54,6 @@ import org.maplibre.compose.overlay.AttributionLinks
 import org.maplibre.compose.overlay.ExpandingAttributionButton
 import org.maplibre.compose.overlay.MaplibreLogo
 import org.maplibre.compose.sources.GeoJsonData
-import org.maplibre.compose.sources.GeoJsonOptions
 import org.maplibre.compose.sources.rememberGeoJsonSource
 import org.maplibre.compose.style.BaseStyle
 import org.maplibre.spatialk.geojson.Point
@@ -126,10 +125,11 @@ private fun ChargerMapContent(
         baseStyle = BaseStyle.Uri(OPEN_FREE_MAP_STYLE_URL),
         initialCameraPosition = cameraSelection.manualCamera ?: chargerInitialCamera
     ) {
-        val chargerSource = rememberGeoJsonSource(
-            data = GeoJsonData.JsonString(preparation.geoJson),
-            options = GeoJsonOptions(cluster = true, clusterRadius = 54, clusterMaxZoom = 14)
-        )
+        val chargerSource = rememberGeoJsonSource(GeoJsonData.JsonString(preparation.geoJson)) {
+            cluster = true
+            clusterRadius = 54
+            clusterMaxZoom = 14
+        }
         val locationSource = rememberGeoJsonSource(data = GeoJsonData.JsonString(locationGeoJson))
         val isCluster = Feature.has("cluster")
         CircleLayer("charger-clusters", chargerSource, filter = isCluster, color = const(Color(0xFF00695C)), radius = const(16.dp), strokeColor = const(Color.White), strokeWidth = const(2.dp), hitPadding = 12.dp)
@@ -162,9 +162,9 @@ private fun ChargerMapContent(
             val cluster = features.firstOrNull { isClusterFeature(it.properties) }
             if (cluster != null) {
                 val target = (cluster.geometry as? Point)?.coordinates ?: return@launch
-                map.animateCameraPosition(
-                    org.maplibre.compose.camera.CameraPosition(target = target, zoom = clusterTargetZoom(map.cameraPosition.zoom)),
-                    animation = CameraAnimation.Ease(350.milliseconds)
+                map.animateCamera(
+                    org.maplibre.compose.camera.CameraPosition(center = target, zoom = clusterTargetZoom(map.cameraPosition.zoom)).toCameraUpdate(),
+                    animation = CameraAnimation.Ease { duration = 350.milliseconds }
                 )
             } else {
                 features.firstNotNullOfOrNull { chargerIdFromFeature(it.properties, it.id) }
@@ -183,7 +183,7 @@ private fun ChargerMapContent(
     Box(modifier) {
         MaplibreMap(
             state = mapState, interactions = interactions, modifier = Modifier.fillMaxSize(),
-            cameraPadding = PaddingValues(),
+            viewportInsets = PaddingValues(),
             overlay = mapOverlay@{
                 Row(
                     modifier = Modifier.align(Alignment.BottomStart).padding(start = 4.dp, bottom = 2.dp),
@@ -249,5 +249,5 @@ private fun String.toChargerJsonString(): String = buildString {
     }
     append('"')
 }
-private val chargerInitialCamera = org.maplibre.compose.camera.CameraPosition(target = Position(longitude = -3.7, latitude = 40.2), zoom = 4.4)
+private val chargerInitialCamera = org.maplibre.compose.camera.CameraPosition(center = Position(longitude = -3.7, latitude = 40.2), zoom = 4.4)
 private val chargerInteractiveLayerIds = setOf("charger-clusters", "charger-points")

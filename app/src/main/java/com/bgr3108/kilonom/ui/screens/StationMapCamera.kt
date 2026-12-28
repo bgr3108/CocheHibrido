@@ -5,6 +5,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,7 +66,7 @@ internal fun rememberStationMapCamera(
     LaunchedEffect(initialBounds, waitForInitialCamera) {
         if (waiting.value && initialBounds != null) {
             try {
-                mapState.animateCameraPosition(initialBounds.toMapCameraPosition(), CameraAnimation.Ease(500.milliseconds))
+                mapState.animateCamera(initialBounds.toMapCameraPosition().toCameraUpdate(), CameraAnimation.Ease { duration = 500.milliseconds })
             } finally {
                 waiting.value = false
             }
@@ -78,7 +79,7 @@ internal fun rememberStationMapCamera(
             if (newRequest) {
                 cameraSelection.lastRequest = locationRequestId
                 cameraSelection.beginAutomaticFrame(location)
-                mapState.animateCameraPosition(userLocationCamera(location, locationFix), CameraAnimation.Ease(500.milliseconds))
+                mapState.animateCamera(userLocationCamera(location, locationFix).toCameraUpdate(), CameraAnimation.Ease { duration = 500.milliseconds })
                 if (locationFix == null) centredRequest.longValue = locationRequestId
             } else if (locationFix != null) cameraSelection.rememberAutomaticCenter(location)
         }
@@ -104,21 +105,21 @@ internal class NearbyCameraSelection(initialManualCamera: CameraPosition?, initi
         val automatic = automaticCenter
         // A zoom/rotation around the fix can leave the personal centre untouched.
         manualCamera = if (automatic == null ||
-            kotlin.math.abs(camera.target.longitude - automatic.longitude) > 0.000001 ||
-            kotlin.math.abs(camera.target.latitude - automatic.latitude) > 0.000001
+            kotlin.math.abs(camera.center.longitude - automatic.longitude) > 0.000001 ||
+            kotlin.math.abs(camera.center.latitude - automatic.latitude) > 0.000001
         ) camera else null
     }
 }
 
 private val ManualCameraSaver = Saver<NearbyCameraSelection, List<Any>>(
     save = { state ->
-        state.manualCamera?.let { listOf(state.lastRequest, listOf(it.bearing, it.target.longitude, it.target.latitude, it.tilt, it.zoom)) }
+        state.manualCamera?.let { listOf(state.lastRequest, listOf(it.bearing, it.center.longitude, it.center.latitude, it.pitch, it.zoom)) }
     },
     restore = { values ->
         val camera = values[1] as List<*>
         NearbyCameraSelection(
-            CameraPosition(bearing = camera[0] as Double, target = Position(camera[1] as Double, camera[2] as Double),
-                tilt = camera[3] as Double, zoom = camera[4] as Double),
+            CameraPosition(bearing = camera[0] as Double, center = Position(camera[1] as Double, camera[2] as Double),
+                pitch = camera[3] as Double, zoom = camera[4] as Double),
             values[0] as Long
         )
     }
@@ -135,9 +136,11 @@ internal fun StationMapSaveScope(
     content: @Composable (NearbyCameraSelection) -> Unit
 ) {
     val selection = rememberNearbyCameraSelection(protectPersonalCamera)
+    // MapLibre 0.21 saves nine values instead of five. Keep the app's own manual
+    // camera saver above this key; recenter from the current scope for legacy map state.
     if (protectPersonalCamera) {
         CompositionLocalProvider(LocalSaveableStateRegistry provides null) { content(selection) }
-    } else content(selection)
+    } else key("maplibre-camera-v2") { content(selection) }
 }
 
 @Composable
@@ -145,7 +148,7 @@ internal fun RecordManualCamera(mapState: MapState, selection: NearbyCameraSelec
     if (enabled) LaunchedEffect(mapState, selection) {
         snapshotFlow {
             mapState.cameraPosition.takeIf {
-                !mapState.isCameraMoving && mapState.cameraMoveReason == CameraMoveReason.GESTURE
+                !mapState.isCameraMoving && mapState.cameraMoveReason == CameraMoveReason.Gesture
             }
         }.collect { camera -> camera?.let(selection::recordGesture) }
     }

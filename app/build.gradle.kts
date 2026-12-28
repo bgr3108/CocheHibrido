@@ -19,7 +19,7 @@ val resetUmpConsentForDebug = providers.gradleProperty("resetUmpConsentForDebug"
 
 android {
     namespace = "com.bgr3108.kilonom"
-    compileSdk = 37
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
         applicationId = "com.bgr3108.kilonom"
@@ -150,7 +150,7 @@ dependencies {
 
     // The map is rendered from the local station cache. It does not require a map API key.
     implementation(libs.maplibre.compose)
-    runtimeOnly(libs.maplibre.compose.runtime.vulkan.android)
+    runtimeOnly(libs.maplibre.compose.runtime.opengl.android)
     implementation(libs.kotlinx.serialization.json)
 
     // ROOM

@@ -56,7 +56,6 @@ import org.maplibre.compose.overlay.AttributionLinks
 import org.maplibre.compose.overlay.ExpandingAttributionButton
 import org.maplibre.compose.overlay.MaplibreLogo
 import org.maplibre.compose.sources.GeoJsonData
-import org.maplibre.compose.sources.GeoJsonOptions
 import org.maplibre.compose.sources.rememberGeoJsonSource
 import org.maplibre.compose.style.BaseStyle
 import org.maplibre.compose.util.VisibleBounds
@@ -153,10 +152,11 @@ private fun StationMapContent(
         baseStyle = BaseStyle.Uri(OPEN_FREE_MAP_STYLE_URL),
         initialCameraPosition = cameraSelection.manualCamera ?: StationMapDefaults.initialCamera
     ) {
-        val stationSource = rememberGeoJsonSource(
-            data = GeoJsonData.JsonString(preparation.geoJson),
-            options = GeoJsonOptions(cluster = true, clusterRadius = 54, clusterMaxZoom = 14)
-        )
+        val stationSource = rememberGeoJsonSource(GeoJsonData.JsonString(preparation.geoJson)) {
+            cluster = true
+            clusterRadius = 54
+            clusterMaxZoom = 14
+        }
         val userLocationSource = rememberGeoJsonSource(
             data = GeoJsonData.JsonString(locationGeoJson)
         )
@@ -239,15 +239,15 @@ private fun StationMapContent(
             }
             if (cluster != null) {
                 val target = (cluster.geometry as? Point)?.coordinates ?: return@launch
-                map.animateCameraPosition(
+                map.animateCamera(
                     org.maplibre.compose.camera.CameraPosition(
-                        target = target,
+                        center = target,
                         // MapLibre Compose provides the rendered cluster feature and its
                         // coordinates here. A bounded increment reliably reveals the next
                         // clustering level without coupling the screen to a source handle.
                         zoom = clusterTargetZoom(map.cameraPosition.zoom)
-                    ),
-                    animation = CameraAnimation.Ease(CLUSTER_ZOOM_ANIMATION_DURATION)
+                    ).toCameraUpdate(),
+                    animation = CameraAnimation.Ease { duration = CLUSTER_ZOOM_ANIMATION_DURATION }
                 )
             } else {
                 features.firstNotNullOfOrNull { feature ->
@@ -281,7 +281,7 @@ private fun StationMapContent(
             modifier = Modifier.fillMaxSize(),
             // The Scaffold already keeps this map above the banner and system bars. Avoid
             // applying safeDrawing again inside MapLibre's overlay coordinate space.
-            cameraPadding = PaddingValues(),
+            viewportInsets = PaddingValues(),
             // Replacing the default overlay keeps the required logo and source
             // attribution inside the map, clear of the location action at the other edge.
             overlay = mapOverlay@{
@@ -379,7 +379,7 @@ internal fun userLocationCamera(location: StationCoordinates): org.maplibre.comp
 
 internal fun userLocationCamera(location: StationCoordinates, fix: StationLocationFix?) =
     org.maplibre.compose.camera.CameraPosition(
-        target = Position(longitude = location.longitude, latitude = location.latitude),
+        center = Position(longitude = location.longitude, latitude = location.latitude),
         zoom = locationCameraZoom(location, fix)
     )
 
@@ -410,7 +410,7 @@ internal fun StationMapBounds.toMapCameraPosition(): org.maplibre.compose.camera
         else -> 5.5
     }
     return org.maplibre.compose.camera.CameraPosition(
-        target = Position(longitude = centerLongitude, latitude = (south + north) / 2.0),
+        center = Position(longitude = centerLongitude, latitude = (south + north) / 2.0),
         zoom = zoom
     )
 }
@@ -439,7 +439,7 @@ private fun String.jsonString(): String = buildString(length + 2) {
 
 private object StationMapDefaults {
     val initialCamera = org.maplibre.compose.camera.CameraPosition(
-        target = Position(longitude = -3.7, latitude = 40.2),
+        center = Position(longitude = -3.7, latitude = 40.2),
         zoom = 4.4
     )
 }

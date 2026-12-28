@@ -126,8 +126,8 @@ class StationMapLoadStateTest {
     fun userLocationCamera_centresAtTheOneShotLocationWithNearbyStationZoom() {
         val camera = userLocationCamera(com.bgr3108.kilonom.stations.StationCoordinates(28.1235, -15.4363))
 
-        assertEquals(28.1235, camera.target.latitude, 0.0)
-        assertEquals(-15.4363, camera.target.longitude, 0.0)
+        assertEquals(28.1235, camera.center.latitude, 0.0)
+        assertEquals(-15.4363, camera.center.longitude, 0.0)
         assertEquals(13.0, camera.zoom, 0.0)
     }
 
