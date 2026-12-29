@@ -3,20 +3,35 @@ package com.bgr3108.kilonom.stations
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.first
 
 private val Context.stationPreferencesDataStore by preferencesDataStore(name = "station_preferences")
 
-/** Stores only permission-flow UI state; no position is stored. */
+/** Stores permission-flow UI state and the fuel preference; no position is stored. */
 interface StationPreferencesStore {
     suspend fun hasSeenLocationIntro(): Boolean
     suspend fun markLocationIntroSeen()
     suspend fun hasRequestedLocationPermission(): Boolean
     suspend fun markLocationPermissionRequested()
+    suspend fun loadFuelPreference(): StationFuelPreference? = null
+    suspend fun saveFuelPreference(preference: StationFuelPreference) = Unit
 }
 
 class StationPreferences(private val context: Context) : StationPreferencesStore {
+    override suspend fun loadFuelPreference(): StationFuelPreference? =
+        context.stationPreferencesDataStore.data.first().let {
+            restoredFuelPreference(it[FUEL], it[FUEL_ORIGIN])
+        }
+
+    override suspend fun saveFuelPreference(preference: StationFuelPreference) {
+        context.stationPreferencesDataStore.edit {
+            it[FUEL] = preference.fuel.name
+            it[FUEL_ORIGIN] = preference.origin.name
+        }
+    }
+
     override suspend fun hasSeenLocationIntro(): Boolean =
         context.stationPreferencesDataStore.data.first()[LOCATION_INTRO_SHOWN] == true
 
@@ -32,6 +47,8 @@ class StationPreferences(private val context: Context) : StationPreferencesStore
     }
 
     private companion object {
+        val FUEL = stringPreferencesKey("station_fuel")
+        val FUEL_ORIGIN = stringPreferencesKey("station_fuel_origin")
         val LOCATION_INTRO_SHOWN = booleanPreferencesKey("station_location_intro_shown")
         val LOCATION_PERMISSION_REQUESTED = booleanPreferencesKey("station_location_permission_requested")
     }

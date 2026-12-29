@@ -54,7 +54,8 @@ object AppViewModelProvider {
                 hybridCarApplication().container.stationRepository,
                 hybridCarApplication().container.chargerRepository,
                 hybridCarApplication().container.stationPreferences,
-                savedStateHandle = createSavedStateHandle()
+                savedStateHandle = createSavedStateHandle(),
+                vehicleState = hybridCarApplication().container.vehicleRepository.loadState
             )
         }
 

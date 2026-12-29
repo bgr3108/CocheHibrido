@@ -342,7 +342,11 @@ class VehicleRepository(
      * Updates a snapshot only when its initial mileage remains compatible with its history.
      * Vehicles with consumption or maintenance history keep their structural metadata unchanged.
      */
-    suspend fun updateVehicle(vehicleId: Long, updatedVehicle: Vehicle): VehicleEntity = vehicleMutex.withLock {
+    suspend fun updateVehicle(
+        vehicleId: Long,
+        updatedVehicle: Vehicle,
+        thermalFuelEdit: ThermalFuelEdit = ThermalFuelEdit.Keep
+    ): VehicleEntity = vehicleMutex.withLock {
         val current = vehicleDao.getVehicle(vehicleId) ?: error("Vehículo no encontrado")
         val entryKilometers = fuelEntryDao.getKilometersForVehicle(vehicleId)
         val maintenanceKilometers = maintenanceDao.getOdometerKilometersForVehicle(vehicleId)
@@ -358,6 +362,9 @@ class VehicleRepository(
         val hasRecordedActivity = fuelEntryDao.countEntries(vehicleId) > 0 ||
             maintenanceDao.countRecordsForVehicle(vehicleId) > 0 ||
             maintenanceDao.countItemsForVehicle(vehicleId) > 0
+        val preferredThermalFuel = thermalFuelEdit
+            .applyTo(current.preferredThermalFuel, updatedVehicle.type == current.type)
+            .takeUnless { updatedVehicle.type == VehicleType.ELECTRICO }
         val entity = if (hasRecordedActivity) {
             require(updatedVehicle.type == current.type) {
                 "No se puede cambiar la propulsión de un vehículo con datos registrados"
@@ -365,9 +372,13 @@ class VehicleRepository(
             require(updatedVehicle.category == current.category) {
                 "No se puede cambiar el tipo de vehículo con datos registrados"
             }
-            current.copy(initialKm = updatedVehicle.initialKm)
+            current.copy(
+                initialKm = updatedVehicle.initialKm,
+                preferredThermalFuel = preferredThermalFuel
+            )
         } else {
-            updatedVehicle.toEntity(id = current.id, createdAt = current.createdAt)
+            updatedVehicle.copy(preferredThermalFuel = preferredThermalFuel)
+                .toEntity(id = current.id, createdAt = current.createdAt)
         }
         vehicleDao.update(entity)
         if (_activeVehicleId.value == vehicleId) _vehicle.value = entity.toVehicle()

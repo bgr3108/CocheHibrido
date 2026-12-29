@@ -21,6 +21,7 @@ import com.bgr3108.kilonom.stations.*
 import com.bgr3108.kilonom.testing.OperationTestActivity
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +33,64 @@ import kotlin.time.Duration.Companion.seconds
 /** All Room databases are in memory. No AppContainer, real preferences or remote sources. */
 @RunWith(AndroidJUnit4::class)
 class SelectionsRestorationTest {
+    @Test fun automaticFuelFollowsLatestVehicleWithoutOverwritingManualOrLegacy() = fixture { f ->
+        val active = MutableStateFlow<VehicleLoadState>(VehicleLoadState.Loading)
+        fun ready(fuel: ThermalFuel?, type: VehicleType = VehicleType.HIBRIDO) =
+            VehicleLoadState.Ready(Vehicle(type = type, preferredThermalFuel = fuel).toEntity(id = 1, createdAt = 1))
+        val prefs = FuelPreferences()
+        val handle = SavedStateHandle()
+        val vm = f.fuelVm(handle, prefs, active)
+        onMain { vm.onStationsOpened() }
+        assertEquals(VehicleStationFuelStatus.PENDING, vm.vehicleFuelStatus.first())
+        assertEquals(StationFuelOrigin.AUTOMATIC, vm.stationFuelOrigin.value)
+        suspend fun expect(product: StationFuelType) = await { vm.uiState.first { it.filter.fuelType == product } }
+        active.value = ready(ThermalFuel.GLP)
+        expect(StationFuelType.GLP)
+        active.value = ready(ThermalFuel.GASOLINA)
+        expect(StationFuelType.GASOLINE_95)
+        onMain {
+            active.value = ready(ThermalFuel.GLP)
+            active.value = ready(ThermalFuel.DIESEL)
+        }
+        expect(StationFuelType.DIESEL)
+        active.value = ready(ThermalFuel.GNC)
+        assertEquals(VehicleStationFuelStatus.GNC_UNAVAILABLE, vm.vehicleFuelStatus.first())
+        assertEquals(StationFuelType.DIESEL, vm.uiState.value.filter.fuelType)
+        for (state in listOf(ready(null), ready(null, VehicleType.ELECTRICO), VehicleLoadState.Empty)) {
+            active.value = state
+            assertEquals(VehicleStationFuelStatus.NO_SUGGESTION, vm.vehicleFuelStatus.first())
+            assertEquals(StationFuelType.DIESEL, vm.uiState.value.filter.fuelType)
+        }
+        // Even explicitly choosing the already displayed value is manual.
+        onMain { vm.applyFilter(vm.uiState.value.filter.copy(province = "MADRID"), fuelSelected = true) }
+        val manual = StationFuelPreference(StationFuelType.DIESEL, StationFuelOrigin.MANUAL)
+        await { prefs.saved.first { it == manual } }
+        active.value = ready(ThermalFuel.GLP)
+        val restored = f.fuelVm(copy(handle), prefs, active)
+        assertEquals(StationFuelOrigin.MANUAL, restored.stationFuelOrigin.value)
+        assertEquals(StationFuelType.DIESEL, restored.uiState.value.filter.fuelType)
+        val restarted = f.fuelVm(SavedStateHandle(), prefs, active)
+        onMain { restarted.onStationsOpened() }
+        await { restarted.uiState.first { it.filter.fuelType == StationFuelType.DIESEL } }
+        assertEquals(StationFuelOrigin.MANUAL, restarted.stationFuelOrigin.value)
+        onMain { vm.useVehicleFuel() }
+        assertEquals("MADRID", expect(StationFuelType.GLP).filter.province)
+        await { prefs.saved.first { it == StationFuelPreference(StationFuelType.GLP, StationFuelOrigin.AUTOMATIC) } }
+
+        val migratedLegacy = FuelPreferences()
+        val legacy = f.fuelVm(SavedStateHandle(mapOf("stations.filter" to
+            fuelFilter.copy(fuelType = StationFuelType.GASOLINE_98).savedValues())), migratedLegacy, active)
+        assertEquals(StationFuelOrigin.LEGACY, legacy.stationFuelOrigin.value)
+        assertEquals(StationFuelType.GASOLINE_98, legacy.uiState.value.filter.fuelType)
+        onMain { legacy.onStationsOpened() }
+        await { migratedLegacy.saved.first { it == StationFuelPreference(StationFuelType.GASOLINE_98, StationFuelOrigin.LEGACY) } }
+        val legacyPrefs = FuelPreferences(restoredFuelPreference("GASOLINE_98", null))
+        val legacyRestart = f.fuelVm(SavedStateHandle(), legacyPrefs, active)
+        onMain { legacyRestart.onStationsOpened() }
+        await { legacyRestart.uiState.first { it.filter.fuelType == StationFuelType.GASOLINE_98 } }
+        assertEquals(StationFuelOrigin.LEGACY, legacyRestart.stationFuelOrigin.value)
+    }
+
     @Test fun newViewModelRestoresBothSourcesFiltersModeAndSortWithoutRefresh() = fixture { f ->
         val handle = SavedStateHandle()
         val original = f.vm(handle)
@@ -209,6 +268,10 @@ class SelectionsRestorationTest {
         private val chargerRepository = ChargerRepository(chargers, chargers.chargerCacheDao()) { remoteCalls.incrementAndGet(); error("Unexpected remote request") }
         lateinit var vehicles: VehicleRepository
         fun newVm(handle: SavedStateHandle) = StationsViewModel(fuelRepository, chargerRepository, savedStateHandle = handle)
+        fun fuelVm(handle: SavedStateHandle, prefs: FuelPreferences, active: MutableStateFlow<VehicleLoadState>) = onMain {
+            StationsViewModel(fuelRepository, chargerRepository, prefs, savedStateHandle = handle, vehicleState = active)
+                .also { store.put("stations${store.keys().size}", it) }
+        }
         fun vm(handle: SavedStateHandle) = onMain { newVm(handle).also { store.put("stations${store.keys().size}", it) } }
         fun newPeriodVm(handle: SavedStateHandle) = PeriodSummaryViewModel(FuelRepository(personal.fuelEntryDao()), vehicles, handle)
         fun periodVm(handle: SavedStateHandle) = onMain {
@@ -223,6 +286,12 @@ class SelectionsRestorationTest {
             vehicles = VehicleRepository(EmptyCatalog, MemoryPreferences(), personal.vehicleDao(), personal.fuelEntryDao(), personal.maintenanceDao(), scope)
             await { vehicles.loadState.first { it is VehicleLoadState.Ready } }
         }
+    }
+
+    private class FuelPreferences(initial: StationFuelPreference? = null) : StationPreferencesStore by NoOpStationPreferences {
+        val saved = MutableStateFlow(initial)
+        override suspend fun loadFuelPreference() = saved.value
+        override suspend fun saveFuelPreference(preference: StationFuelPreference) { saved.value = preference }
     }
 
     private class MemoryPreferences : VehiclePreferencesStore {

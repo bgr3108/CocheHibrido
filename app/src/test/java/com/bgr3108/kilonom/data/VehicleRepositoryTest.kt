@@ -552,6 +552,30 @@ class VehicleRepositoryTest {
     }
 
     @Test
+    fun thermalFuelCreationKeepClearAndPropulsionChange() = runBlocking {
+        val dao = InMemoryVehicleDao()
+        val preferences = FakeVehiclePreferences()
+        val repo = repository(preferences, dao)
+        repo.isLoading.first { !it }
+        val created = repo.createVehicle(configuredVehicle(type = VehicleType.GASOLINA, initialKm = 100.0)
+            .copy(preferredThermalFuel = ThermalFuel.GLP))
+        assertEquals(ThermalFuel.GLP, created.preferredThermalFuel)
+        val snapshot = created.toVehicle()
+        assertEquals(ThermalFuel.GLP, repo.updateVehicle(created.id, snapshot.copy(initialKm = 200.0)).preferredThermalFuel)
+        assertNull(repo.updateVehicle(created.id, snapshot, ThermalFuelEdit.Clear).preferredThermalFuel)
+        val restarted = repository(preferences, dao)
+        restarted.isLoading.first { !it }
+        assertNull(restarted.vehicle.value.preferredThermalFuel)
+        assertEquals(ThermalFuel.GNC, restarted.updateVehicle(created.id, snapshot,
+            ThermalFuelEdit.Select(ThermalFuel.GNC)).preferredThermalFuel)
+        assertNull(restarted.updateVehicle(created.id, snapshot.copy(type = VehicleType.DIESEL)).preferredThermalFuel)
+        val electric = restarted.updateVehicle(created.id, snapshot.copy(type = VehicleType.ELECTRICO),
+            ThermalFuelEdit.Select(ThermalFuel.GLP))
+        assertNull(electric.preferredThermalFuel)
+        assertNull(repo.createVehicle(configuredVehicle().copy(preferredThermalFuel = null)).preferredThermalFuel)
+    }
+
+    @Test
     fun updateVehicleWithoutEntries_canReplaceTheCatalogSnapshot() = runBlocking {
         val stored = entity(id = 1, initialKm = 1_000.0)
         val repository = repository(

@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.withResumed
 import com.bgr3108.kilonom.data.Vehicle
+import com.bgr3108.kilonom.data.ThermalFuelEdit
 import com.bgr3108.kilonom.data.LegacyCatalogReconciliation
 import com.bgr3108.kilonom.data.toVehicle
 import com.bgr3108.kilonom.viewmodel.MyVehiclesViewModel
@@ -70,7 +71,7 @@ fun AddVehicleScreen(
             catalogEditable = true,
             isSaving = isSaving,
             errorMessage = error,
-            onSubmit = viewModel::createVehicle
+            onSubmit = { vehicle, _ -> viewModel.createVehicle(vehicle) }
         )
     }
 }
@@ -95,7 +96,7 @@ fun VehicleEditorScreen(
     }
     LaunchedEffect(summary.vehicle.id) { viewModel.selectCategory(summary.vehicle.category) }
     VehicleSelectionContent(catalog, viewModel::retrySelectionCatalog) { readyCatalog ->
-        val pendingInitialKmChange = remember { mutableStateOf<Vehicle?>(null) }
+        val pendingInitialKmChange = remember { mutableStateOf<Pair<Vehicle, ThermalFuelEdit>?>(null) }
         val hasRecordedActivity = summary.entryCount > 0 || summary.maintenanceRecordCount > 0
         val catalogLinkSuggestion = remember(summary.vehicle) {
             (viewModel.reconcileLegacyVehicle(summary.vehicle) as? LegacyCatalogReconciliation.ExactMatch)?.catalogId
@@ -115,19 +116,20 @@ fun VehicleEditorScreen(
             },
             isSaving = isSaving,
             errorMessage = operations[operationOrigin]?.error ?: error,
-            onSubmit = { updated ->
-                if (hasRecordedActivity && updated.initialKm != summary.vehicle.initialKm) pendingInitialKmChange.value = updated
-                else viewModel.updateVehicle(summary.vehicle.id, updated, operationOrigin)
+            onSubmit = { updated, fuelEdit ->
+                if (hasRecordedActivity && updated.initialKm != summary.vehicle.initialKm) {
+                    pendingInitialKmChange.value = updated to fuelEdit
+                } else viewModel.updateVehicle(summary.vehicle.id, updated, operationOrigin, fuelEdit)
             }
         )
-        pendingInitialKmChange.value?.let { updated ->
+        pendingInitialKmChange.value?.let { (updated, fuelEdit) ->
             AlertDialog(
                 onDismissRequest = { pendingInitialKmChange.value = null },
                 title = { Text("Cambiar kilometraje inicial") },
                 text = { Text("Cambiar el kilometraje inicial puede modificar los cálculos de distancia y coste por kilómetro.") },
                 confirmButton = {
                     TextButton(onClick = {
-                        viewModel.updateVehicle(summary.vehicle.id, updated, operationOrigin)
+                        viewModel.updateVehicle(summary.vehicle.id, updated, operationOrigin, fuelEdit)
                         pendingInitialKmChange.value = null
                     }) { Text("Guardar") }
                 },

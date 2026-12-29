@@ -234,13 +234,18 @@ class VehicleSelectionCatalog internal constructor(
                 energyType = candidate.vehicleInfo.type,
                 identification = candidate.identification,
                 bodyStyle = candidate.bodyStyle,
-                vehicle = candidate.vehicleInfo
+                vehicle = candidate.vehicleInfo,
+                primaryThermalFuel = when (candidate.powertrain.primaryFuel) {
+                    RuntimeFuel.GASOLINA -> ThermalFuel.GASOLINA
+                    RuntimeFuel.DIESEL -> ThermalFuel.DIESEL
+                    null -> null
+                }
             )
         }.sortedBy { it.displayName }
     }
 
     fun initialSelectionFor(vehicle: Vehicle?): VehicleSelectionInitial? {
-        if (vehicle == null || vehicle.year == null || vehicle.type == null) return null
+        if (vehicle?.year == null || vehicle.type == null) return null
         val matching = candidates.filter { candidate ->
             candidate.year == vehicle.year &&
                 candidate.category == vehicle.category &&
@@ -271,7 +276,8 @@ data class VehicleSelectionVariant(
     val energyType: VehicleType,
     val identification: RuntimeVehicleIdentification,
     val bodyStyle: String?,
-    val vehicle: VehicleInfo
+    val vehicle: VehicleInfo,
+    val primaryThermalFuel: ThermalFuel? = null
 )
 data class VehicleSelectionInitial(
     val brandId: String,

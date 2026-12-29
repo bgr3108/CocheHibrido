@@ -46,6 +46,8 @@ class VehiclePreferences internal constructor(
         val TYPE =
             stringPreferencesKey("type")
 
+        val THERMAL_FUEL = stringPreferencesKey("preferred_thermal_fuel")
+
         val CATEGORY =
             stringPreferencesKey("vehicle_category")
 
@@ -78,6 +80,10 @@ class VehiclePreferences internal constructor(
             prefs[Keys.TYPE] =
                 vehicle.type?.name ?: ""
 
+            // An empty value is explicit; a missing key identifies an old snapshot.
+            prefs[Keys.THERMAL_FUEL] = vehicle.preferredThermalFuel
+                .takeUnless { vehicle.type == VehicleType.ELECTRICO }?.name.orEmpty()
+
             prefs[Keys.CATEGORY] = vehicle.category.name
 
             prefs[Keys.BATTERY] =
@@ -95,6 +101,8 @@ class VehiclePreferences internal constructor(
 
         val prefs =
             preferencesStore.data.first()
+        val type = vehicleTypeOrNull(prefs[Keys.TYPE])
+        val thermalFuel = prefs[Keys.THERMAL_FUEL]
 
         return Vehicle(
 
@@ -107,7 +115,12 @@ class VehiclePreferences internal constructor(
             year =
                 prefs[Keys.YEAR],
 
-            type = vehicleTypeOrNull(prefs[Keys.TYPE]),
+            type = type,
+            preferredThermalFuel = when {
+                type == VehicleType.ELECTRICO -> null
+                thermalFuel == null -> type.defaultThermalFuel()
+                else -> ThermalFuel.entries.firstOrNull { it.name == thermalFuel }
+            },
 
             category = vehicleCategoryOrDefault(prefs[Keys.CATEGORY]),
 

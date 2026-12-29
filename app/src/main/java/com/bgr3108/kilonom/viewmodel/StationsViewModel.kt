@@ -20,6 +20,11 @@ import com.bgr3108.kilonom.stations.StationCoordinates
 import com.bgr3108.kilonom.stations.StationLocationAccess
 import com.bgr3108.kilonom.stations.StationLocationFix
 import com.bgr3108.kilonom.stations.StationFilter
+import com.bgr3108.kilonom.stations.StationFuelOrigin
+import com.bgr3108.kilonom.stations.StationFuelPreference
+import com.bgr3108.kilonom.stations.stationFuel
+import com.bgr3108.kilonom.stations.followVehicle
+import com.bgr3108.kilonom.data.VehicleLoadState
 import com.bgr3108.kilonom.stations.StationFuelPrice
 import com.bgr3108.kilonom.stations.StationListItem
 import com.bgr3108.kilonom.stations.StationMapBounds
@@ -58,10 +63,20 @@ class StationsViewModel(
     private val chargerRepository: ChargerRepository,
     private val stationPreferences: StationPreferencesStore = NoOpStationPreferences,
     elapsedRealtime: () -> Long = android.os.SystemClock::elapsedRealtime,
-    private val savedStateHandle: SavedStateHandle? = null
+    private val savedStateHandle: SavedStateHandle? = null,
+    private val vehicleState: StateFlow<VehicleLoadState> = MutableStateFlow(VehicleLoadState.Empty)
 ) : ViewModel() {
     // The application factory supplies the registry-backed handle; standalone callers need no owner.
     private val filter = MutableStateFlow(restoredStationFilter(savedStateHandle?.get("stations.filter")))
+    private val restoredFuel = savedStateHandle?.contains("stations.filter") == true &&
+        savedStateHandle.get<Boolean>("stations.fuelPending") != true
+    private val fuelOrigin = MutableStateFlow(savedEnum(savedStateHandle?.get<String>("stations.fuelOrigin"),
+        if (restoredFuel) StationFuelOrigin.LEGACY else StationFuelOrigin.AUTOMATIC))
+    val stationFuelOrigin: StateFlow<StationFuelOrigin> = fuelOrigin
+    val vehicleFuelStatus = vehicleState.map { it.stationFuel().status }.distinctUntilChanged()
+    private var fuelPreferenceLoaded = false
+    private var fuelPreferenceEdited = false
+    private val fuelPreferenceWrites = Mutex()
     private val chargerFilter = MutableStateFlow(restoredChargerFilter(savedStateHandle?.get("stations.chargerFilter")))
     private val locationReading = MutableStateFlow<StationsLocationReading?>(null)
     private var lastApproximateLocation: StationLocationFix? = null
@@ -88,6 +103,36 @@ class StationsViewModel(
     private val _persistenceError = MutableStateFlow<String?>(null)
     val persistenceError: StateFlow<String?> = _persistenceError
     private var persistenceRetry: (() -> Unit)? = null
+
+    private fun updateAutomaticFuel() {
+        if (!fuelPreferenceLoaded && !fuelPreferenceEdited && !restoredFuel) return
+        val current = filter.value
+        val effective = StationFuelPreference(current.fuelType, fuelOrigin.value)
+            .followVehicle(vehicleState.value.stationFuel())
+        if (effective.fuel != current.fuelType) {
+            filter.value = current.copy(fuelType = effective.fuel)
+            saveSelections()
+            if (fuelPreferenceLoaded) storeFuelChoice()
+        }
+    }
+
+    private fun storeFuelChoice() {
+        viewModelScope.launch {
+            runPersistenceAction(::storeFuelChoice) {
+                fuelPreferenceWrites.withLock {
+                    stationPreferences.saveFuelPreference(StationFuelPreference(filter.value.fuelType, fuelOrigin.value))
+                }
+            }
+        }
+    }
+
+    fun useVehicleFuel() {
+        fuelPreferenceEdited = true
+        fuelOrigin.value = StationFuelOrigin.AUTOMATIC
+        updateAutomaticFuel()
+        saveSelections()
+        storeFuelChoice()
+    }
     private val _fuelPricesRetry = MutableStateFlow(0L)
     val fuelPricesRetry: StateFlow<Long> = _fuelPricesRetry
     private val fuelStationsRefreshCoordinator = StationsRefreshCoordinator(
@@ -315,6 +360,12 @@ class StationsViewModel(
         if (type == StationsContentType.CHARGERS) chargersRefreshing else fuelRefreshing
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    init {
+        viewModelScope.launch {
+            vehicleState.collect { updateAutomaticFuel() }
+        }
+    }
+
     private fun validateRestoredZones() {
         viewModelScope.launch {
             runPersistenceAction(::validateRestoredZones) {
@@ -354,6 +405,17 @@ class StationsViewModel(
             try {
                 preferencesLoaded = runPersistenceAction(::onStationsOpened) {
                     preferenceMutex.withLock {
+                        if (!fuelPreferenceLoaded) {
+                            val stored = stationPreferences.loadFuelPreference()
+                            if (!restoredFuel && !fuelPreferenceEdited && stored != null) {
+                                filter.value = filter.value.copy(fuelType = stored.fuel)
+                                fuelOrigin.value = stored.origin
+                            }
+                            fuelPreferenceLoaded = true
+                            updateAutomaticFuel()
+                            saveSelections()
+                            if (stored == null && restoredFuel && !fuelPreferenceEdited) storeFuelChoice()
+                        }
                         val seenIntro = stationPreferences.hasSeenLocationIntro()
                         val requestedPermission = stationPreferences.hasRequestedLocationPermission()
                         locationIntroVisible.value = !seenIntro
@@ -466,18 +528,28 @@ class StationsViewModel(
         false
     }
 
-    fun applyFilter(newFilter: StationFilter) {
+    fun applyFilter(newFilter: StationFilter, fuelSelected: Boolean = newFilter.fuelType != filter.value.fuelType) {
         if (newFilter.province != filter.value.province || newFilter.municipality != filter.value.municipality) {
             stationMapArea.value = null
         }
         val hasLocation = locationReading.value != null
         val wasNearby = filter.value.province == null && hasLocation
-        filter.value = normalizeStationFilterForScope(newFilter, wasNearby, hasLocation)
+        if (fuelSelected) {
+            fuelPreferenceEdited = true
+            fuelOrigin.value = StationFuelOrigin.MANUAL
+        }
+        filter.value = normalizeStationFilterForScope(
+            if (fuelSelected) newFilter else newFilter.copy(fuelType = filter.value.fuelType), wasNearby, hasLocation
+        )
         saveSelections()
+        if (fuelSelected) storeFuelChoice()
     }
     fun resetFilters() {
         stationMapArea.value = null
-        filter.value = if (locationReading.value != null) StationFilter(sortOrder = StationSortOrder.DISTANCE) else StationFilter()
+        filter.value = StationFilter(
+            fuelType = filter.value.fuelType,
+            sortOrder = if (locationReading.value != null) StationSortOrder.DISTANCE else StationSortOrder.PRICE
+        )
         saveSelections()
     }
     fun useNearbyStations() {
@@ -572,6 +644,10 @@ class StationsViewModel(
 
     private fun saveSelections() {
         savedStateHandle?.set("stations.filter", filter.value.savedValues())
+        savedStateHandle?.set("stations.fuelPending", !fuelPreferenceLoaded && !fuelPreferenceEdited && !restoredFuel)
+        if (fuelPreferenceLoaded || fuelPreferenceEdited || restoredFuel) {
+            savedStateHandle?.set("stations.fuelOrigin", fuelOrigin.value.name)
+        }
         savedStateHandle?.set("stations.chargerFilter", chargerFilter.value.savedValues())
         savedStateHandle?.set("stations.mode", viewMode.value.name)
         savedStateHandle?.set("stations.source", contentType.value.name)

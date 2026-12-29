@@ -4,6 +4,7 @@ import android.database.sqlite.SQLiteException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bgr3108.kilonom.data.Vehicle
+import com.bgr3108.kilonom.data.ThermalFuelEdit
 import com.bgr3108.kilonom.data.VehicleCategory
 import com.bgr3108.kilonom.data.VehicleEntity
 import com.bgr3108.kilonom.data.LegacyCatalogReconciliation
@@ -130,11 +131,13 @@ class MyVehiclesViewModel(
         }
     }
 
-    fun updateVehicle(vehicleId: Long, vehicle: Vehicle, origin: String) = runAction(
+    fun updateVehicle(
+        vehicleId: Long, vehicle: Vehicle, origin: String, fuelEdit: ThermalFuelEdit = ThermalFuelEdit.Keep
+    ) = runAction(
         origin = origin,
         kind = ScreenOperationKind.SAVE,
         action = {
-            vehicleRepository.updateVehicle(vehicleId, vehicle)
+            vehicleRepository.updateVehicle(vehicleId, vehicle, fuelEdit)
         }
     )
 

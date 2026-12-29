@@ -60,7 +60,9 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.bgr3108.kilonom.R
 import com.bgr3108.kilonom.stations.StationFilter
 import com.bgr3108.kilonom.stations.StationFuelPrice
+import com.bgr3108.kilonom.stations.StationFuelOrigin
 import com.bgr3108.kilonom.stations.StationFuelType
+import com.bgr3108.kilonom.stations.VehicleStationFuelStatus
 import com.bgr3108.kilonom.stations.StationListItem
 import com.bgr3108.kilonom.stations.StationLocationFix
 import com.bgr3108.kilonom.stations.StationSortOrder
@@ -254,13 +256,20 @@ private fun FuelStationsContent(innerPadding: PaddingValues, viewModel: Stations
     }
 
     if (showFilters) {
-            StationFiltersSheet(
+        val origin by viewModel.stationFuelOrigin.collectAsStateWithLifecycle()
+        val vehicleFuel by viewModel.vehicleFuelStatus.collectAsStateWithLifecycle(
+            initialValue = VehicleStationFuelStatus.PENDING
+        )
+        StationFiltersSheet(
             filter = state.filter,
             provinces = provinces,
             viewModel = viewModel,
             canSortByDistance = canSortStationsByDistance(state.currentLocation),
-            onApply = { filter ->
-                viewModel.applyFilter(filter)
+            fuelOrigin = origin,
+            vehicleFuel = vehicleFuel,
+            onUseVehicleFuel = { viewModel.useVehicleFuel(); showFilters = false },
+            onApply = { filter, fuelSelected ->
+                viewModel.applyFilter(filter, fuelSelected)
                 showFilters = false
             },
             onReset = {
@@ -454,24 +463,28 @@ private fun StationFiltersSheet(
     provinces: List<String>,
     viewModel: StationsViewModel,
     canSortByDistance: Boolean,
-    onApply: (StationFilter) -> Unit,
+    fuelOrigin: StationFuelOrigin,
+    vehicleFuel: VehicleStationFuelStatus,
+    onUseVehicleFuel: () -> Unit,
+    onApply: (StationFilter, Boolean) -> Unit,
     onReset: () -> Unit,
     onRequestLocation: () -> Unit,
     onUseNearby: () -> Unit,
     onClearCache: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var selectedFuel by remember(filter) { mutableStateOf(filter.fuelType) }
-    var selectedProvince by remember(filter) { mutableStateOf(filter.province) }
-    var selectedMunicipality by remember(filter) { mutableStateOf(filter.municipality) }
-    var selectedSort by remember(filter) { mutableStateOf(filter.sortOrder) }
+    var fuelDraft by remember { mutableStateOf<StationFuelType?>(null) }
+    val selectedFuel = fuelDraft ?: filter.fuelType
+    var selectedProvince by remember(filter.province) { mutableStateOf(filter.province) }
+    var selectedMunicipality by remember(filter.municipality) { mutableStateOf(filter.municipality) }
+    var selectedSort by remember(filter.sortOrder) { mutableStateOf(filter.sortOrder) }
     var zoneError by remember { mutableStateOf(false) }
     val municipalities by remember(selectedProvince) { viewModel.observeMunicipalities(selectedProvince) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("Filtros de estaciones", style = MaterialTheme.typography.titleLarge)
@@ -479,8 +492,24 @@ private fun StationFiltersSheet(
                 label = "Combustible",
                 selectedLabel = selectedFuel.displayName,
                 options = StationFuelType.entries.map { it.displayName to it.name },
-                onSelected = { selectedFuel = StationFuelType.valueOf(it) }
+                onSelected = { fuelDraft = StationFuelType.valueOf(it) }
             )
+            Text(stringResource(when (if (fuelDraft != null) StationFuelOrigin.MANUAL else fuelOrigin) {
+                StationFuelOrigin.AUTOMATIC -> R.string.stations_fuel_automatic
+                StationFuelOrigin.MANUAL -> R.string.stations_fuel_manual
+                StationFuelOrigin.LEGACY -> R.string.stations_fuel_legacy
+            }), style = MaterialTheme.typography.bodySmall)
+            when (vehicleFuel) {
+                VehicleStationFuelStatus.GNC_UNAVAILABLE -> Text(stringResource(R.string.stations_fuel_gnc_unavailable))
+                VehicleStationFuelStatus.NO_SUGGESTION -> Text(stringResource(R.string.stations_fuel_no_suggestion))
+                VehicleStationFuelStatus.PENDING -> if (fuelOrigin == StationFuelOrigin.AUTOMATIC) {
+                    Text(stringResource(R.string.stations_fuel_vehicle_pending))
+                }
+                VehicleStationFuelStatus.AVAILABLE -> Unit
+            }
+            if (fuelOrigin != StationFuelOrigin.AUTOMATIC || fuelDraft != null) {
+                TextButton(onClick = onUseVehicleFuel) { Text(stringResource(R.string.stations_use_vehicle_fuel)) }
+            }
             FilterSelectionMenu(
                 label = "Provincia",
                 selectedLabel = selectedProvince ?: "Todas las provincias",
@@ -533,7 +562,8 @@ private fun StationFiltersSheet(
                                 province = selectedProvince,
                                 municipality = selectedMunicipality,
                                 sortOrder = selectedSort
-                            )
+                            ),
+                            fuelDraft != null
                         )
                     },
                     modifier = Modifier.weight(1f)

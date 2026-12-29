@@ -17,7 +17,7 @@ import com.bgr3108.kilonom.data.VehicleEntity
 
 @Database(
     entities = [Car::class, FuelEntry::class, VehicleEntity::class, MaintenanceItemEntity::class, MaintenanceRecordEntity::class],
-    version = 15,
+    version = 16,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -56,7 +56,8 @@ abstract class HybridCarDatabase : RoomDatabase() {
                         MIGRATION_11_12,
                         MIGRATION_12_13,
                         MIGRATION_13_14,
-                        MIGRATION_14_15
+                        MIGRATION_14_15,
+                        MIGRATION_15_16
                     )
                     .build()
                     .also { Instance = it }
@@ -213,6 +214,13 @@ abstract class HybridCarDatabase : RoomDatabase() {
         val MIGRATION_14_15 = object : Migration(14, 15) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE `vehicles` ADD COLUMN `catalogId` TEXT")
+            }
+        }
+
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `vehicles` ADD COLUMN `preferredThermalFuel` TEXT")
+                db.execSQL("UPDATE `vehicles` SET `preferredThermalFuel` = `type` WHERE `type` IN ('GASOLINA', 'DIESEL')")
             }
         }
     }

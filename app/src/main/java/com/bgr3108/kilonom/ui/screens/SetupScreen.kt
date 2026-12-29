@@ -54,7 +54,7 @@ fun SetupScreen(homeViewModel: HomeViewModel) {
             catalogEditable = true,
             isSaving = isSaving,
             errorMessage = saveError,
-            onSubmit = homeViewModel::saveInitialVehicle
+            onSubmit = { vehicle, _ -> homeViewModel.saveInitialVehicle(vehicle) }
         )
     }
 }

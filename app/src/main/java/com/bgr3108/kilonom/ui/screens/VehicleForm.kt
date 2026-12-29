@@ -42,6 +42,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.bgr3108.kilonom.data.Vehicle
+import com.bgr3108.kilonom.data.ThermalFuel
+import com.bgr3108.kilonom.data.ThermalFuelEdit
+import com.bgr3108.kilonom.data.applyTo
+import com.bgr3108.kilonom.data.defaultThermalFuel
 import com.bgr3108.kilonom.R
 import com.bgr3108.kilonom.data.VehicleCategory
 import com.bgr3108.kilonom.data.VehicleInfo
@@ -61,7 +65,6 @@ import com.bgr3108.kilonom.util.toKilometersDisplay
 import com.bgr3108.kilonom.util.toKilometersOrNull
 
 /** Shared catalog-backed editor used for first setup, adding and editing a vehicle snapshot. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VehicleForm(
     title: String,
@@ -76,7 +79,7 @@ fun VehicleForm(
     onLinkToCatalog: (() -> Unit)? = null,
     isSaving: Boolean,
     errorMessage: String?,
-    onSubmit: (Vehicle) -> Unit
+    onSubmit: (Vehicle, ThermalFuelEdit) -> Unit
 ) {
     val context = LocalContext.current
     val initialId = initialVehicle?.id
@@ -88,6 +91,10 @@ fun VehicleForm(
     var year by rememberSaveable(initialId) { mutableStateOf(initialVehicle?.year?.toString().orEmpty()) }
     var variantId by rememberSaveable(initialId) { mutableStateOf("") }
     var catalogSelectionChanged by rememberSaveable(initialId) { mutableStateOf(false) }
+    // Null means untouched; an empty selection explicitly clears the preference.
+    var fuelSelection by rememberSaveable(initialId) { mutableStateOf<String?>(null) }
+    var fuelSelectionKey by rememberSaveable(initialId) { mutableStateOf<String?>(null) }
+    var fuelExpanded by remember { mutableStateOf(false) }
     var initialKmText by rememberSaveable(initialId) {
         mutableStateOf(initialVehicle?.initialKm?.toKilometersDisplay()?.removeSuffix(" km").orEmpty())
     }
@@ -98,10 +105,17 @@ fun VehicleForm(
     var showVersionAssistant by rememberSaveable(initialId) { mutableStateOf(false) }
     var assistantEnergyName by rememberSaveable(initialId) { mutableStateOf<String?>(null) }
     var assistantAnswers by rememberSaveable(initialId, stateSaver = AssistantAnswersSaver) {
-        mutableStateOf<Map<VehicleIdentificationField, Set<String>>>(emptyMap())
+        mutableStateOf(emptyMap())
     }
     var skippedAssistantHints by rememberSaveable(initialId, stateSaver = SkippedAssistantHintsSaver) {
-        mutableStateOf<Set<VehicleIdentificationField>>(emptySet())
+        mutableStateOf(emptySet())
+    }
+
+    fun changeCatalogSelection() {
+        catalogSelectionChanged = true
+        fuelSelection = null
+        fuelSelectionKey = null
+        fuelExpanded = false
     }
 
     fun resetAssistant() {
@@ -174,7 +188,18 @@ fun VehicleForm(
             skippedAssistantHints = restoredProgress.skipped
         }
     }
-    val selectedVehicle = selectedVariant?.vehicle ?: initialVehicle?.toVehicleInfoOrNull()
+    val useSavedSnapshot = initialVehicle != null && !catalogSelectionChanged
+    val selectedVehicle = if (useSavedSnapshot) initialVehicle.toVehicleInfoOrNull() else selectedVariant?.vehicle
+    val fuelKey = if (useSavedSnapshot) "saved" else selectedVariant?.let { "${it.catalogId}:${it.energyType.name}" }
+    val fuelEdit = when (val selection = fuelSelection.takeIf { fuelSelectionKey == fuelKey }) {
+        null -> if (useSavedSnapshot) ThermalFuelEdit.Keep
+            else (selectedVariant?.primaryThermalFuel ?: selectedVehicle?.type.defaultThermalFuel())
+                ?.let { ThermalFuelEdit.Select(it) } ?: ThermalFuelEdit.Clear
+        "" -> ThermalFuelEdit.Clear
+        else -> ThermalFuelEdit.Select(ThermalFuel.valueOf(selection))
+    }
+    val preferredFuel = fuelEdit.applyTo(initialVehicle?.preferredThermalFuel, useSavedSnapshot)
+        .takeUnless { selectedVehicle?.type == VehicleType.ELECTRICO }
     val initialKm = initialKmText.toKilometersOrNull()
     val kmError = when {
         initialKmText.isBlank() -> null
@@ -207,7 +232,7 @@ fun VehicleForm(
                     onClick = {
                         if (category != item) {
                             resetAssistant()
-                            catalogSelectionChanged = true
+                            changeCatalogSelection()
                             categoryName.value = item.name
                             brandId = ""
                             modelId = ""
@@ -244,7 +269,7 @@ fun VehicleForm(
                 onExpandedChange = { brandsExpanded = it }
             ) { value ->
                 resetAssistant()
-                catalogSelectionChanged = true
+                changeCatalogSelection()
                 brandId = value
                 modelId = ""
                 year = ""
@@ -258,7 +283,7 @@ fun VehicleForm(
                 onExpandedChange = { modelsExpanded = it }
             ) { value ->
                 resetAssistant()
-                catalogSelectionChanged = true
+                changeCatalogSelection()
                 modelId = value
                 year = ""
                 variantId = ""
@@ -271,7 +296,7 @@ fun VehicleForm(
                 onExpandedChange = { yearsExpanded = it }
             ) { value ->
                 resetAssistant()
-                catalogSelectionChanged = true
+                changeCatalogSelection()
                 year = value
                 variantId = ""
             }
@@ -283,7 +308,7 @@ fun VehicleForm(
                     expanded = variantsExpanded,
                     onExpandedChange = { variantsExpanded = it }
                 ) {
-                    catalogSelectionChanged = true
+                    changeCatalogSelection()
                     variantId = it
                 }
                 TextButton(
@@ -337,6 +362,22 @@ fun VehicleForm(
             )
         }
 
+        if (selectedVehicle != null && selectedVehicle.type != VehicleType.ELECTRICO) {
+            val unspecified = stringResource(R.string.vehicle_thermal_fuel_unspecified)
+            val options = ThermalFuel.entries.map { CatalogDropdownOption(it.name, stringResource(it.labelRes())) }
+            CatalogDropdown(
+                label = stringResource(R.string.vehicle_thermal_fuel),
+                value = options.firstOrNull { it.id == preferredFuel?.name }?.label ?: unspecified,
+                values = listOf(CatalogDropdownOption("", unspecified)) + options,
+                expanded = fuelExpanded,
+                onExpandedChange = { fuelExpanded = it },
+                enabled = !isSaving
+            ) {
+                fuelSelectionKey = fuelKey
+                fuelSelection = it
+            }
+        }
+
         OutlinedTextField(
             value = initialKmText,
             onValueChange = { value -> if (value.all(Char::isDigit)) initialKmText = value },
@@ -377,8 +418,10 @@ fun VehicleForm(
                         type = selected.type,
                         batteryCapacity = selected.batteryCapacity,
                         fuelTankCapacity = selected.fuelTankCapacity,
-                        initialKm = validKm
-                    )
+                        initialKm = validKm,
+                        preferredThermalFuel = preferredFuel
+                    ),
+                    fuelEdit
                 )
             },
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
@@ -445,7 +488,7 @@ fun VehicleForm(
                 skippedAssistantHints = skippedAssistantHints + field
             },
             onUseVariant = { variant ->
-                catalogSelectionChanged = true
+                changeCatalogSelection()
                 variantId = variant.id
                 showVersionAssistant = false
                 assistantEnergyName = null
@@ -644,6 +687,7 @@ private fun CatalogDropdown(
     values: List<CatalogDropdownOption>,
     expanded: Boolean,
     onExpandedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
     onSelected: (String) -> Unit
 ) {
     ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = onExpandedChange) {
@@ -651,8 +695,9 @@ private fun CatalogDropdown(
             value = value,
             onValueChange = {},
             readOnly = true,
+            enabled = enabled,
             label = { Text(label) },
-            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, true).fillMaxWidth()
+            modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled).fillMaxWidth()
         )
         DropdownMenu(expanded = expanded, onDismissRequest = { onExpandedChange(false) }) {
             values.forEach { item ->
@@ -663,6 +708,13 @@ private fun CatalogDropdown(
 }
 
 private data class CatalogDropdownOption(val id: String, val label: String)
+
+private fun ThermalFuel.labelRes(): Int = when (this) {
+    ThermalFuel.GASOLINA -> R.string.vehicle_thermal_fuel_gasoline
+    ThermalFuel.DIESEL -> R.string.vehicle_thermal_fuel_diesel
+    ThermalFuel.GLP -> R.string.vehicle_thermal_fuel_glp
+    ThermalFuel.GNC -> R.string.vehicle_thermal_fuel_gnc
+}
 
 private fun Vehicle.toVehicleInfoOrNull(): VehicleInfo? =
     type?.let {

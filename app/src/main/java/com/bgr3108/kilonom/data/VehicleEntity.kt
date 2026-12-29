@@ -23,7 +23,8 @@ data class VehicleEntity(
     val fuelTankCapacity: Double,
     val batteryCapacity: Double,
     val initialKm: Double,
-    val createdAt: Long
+    val createdAt: Long,
+    val preferredThermalFuel: ThermalFuel? = null
 )
 
 internal fun VehicleEntity.toVehicle() = Vehicle(
@@ -36,7 +37,8 @@ internal fun VehicleEntity.toVehicle() = Vehicle(
     type = type,
     batteryCapacity = batteryCapacity,
     fuelTankCapacity = fuelTankCapacity,
-    initialKm = initialKm
+    initialKm = initialKm,
+    preferredThermalFuel = preferredThermalFuel
 )
 
 internal fun Vehicle.toEntity(
@@ -53,5 +55,6 @@ internal fun Vehicle.toEntity(
     fuelTankCapacity = fuelTankCapacity,
     batteryCapacity = batteryCapacity,
     initialKm = initialKm,
-    createdAt = createdAt
+    createdAt = createdAt,
+    preferredThermalFuel = preferredThermalFuel.takeUnless { type == VehicleType.ELECTRICO }
 )

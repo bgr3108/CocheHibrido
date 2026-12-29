@@ -21,5 +21,7 @@ data class Vehicle(
 
     val fuelTankCapacity: Double = 0.0,
 
-    val initialKm: Double = 0.0
+    val initialKm: Double = 0.0,
+
+    val preferredThermalFuel: ThermalFuel? = null
 )

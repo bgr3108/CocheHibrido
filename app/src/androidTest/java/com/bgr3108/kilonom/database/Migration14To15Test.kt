@@ -44,7 +44,7 @@ class Migration14To15Test {
         }
 
         val database = Room.databaseBuilder(context, HybridCarDatabase::class.java, TEST_DATABASE)
-            .addMigrations(HybridCarDatabase.MIGRATION_14_15)
+            .addMigrations(HybridCarDatabase.MIGRATION_14_15, HybridCarDatabase.MIGRATION_15_16)
             .allowMainThreadQueries()
             .build()
         val migrated = database.openHelper.writableDatabase

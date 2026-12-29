@@ -59,4 +59,17 @@
     <string name="privacy_web_policy_summary">La política web detalla las diferencias entre versiones de Kilonom y las condiciones de los servicios externos.</string>
     <string name="stations_location_intro_body">La ubicación aproximada ayuda a encontrar estaciones cercanas. También puedes elegir una zona sin dar permiso. Si el mapa se centra en ti, OpenFreeMap recibe referencias que pueden indicar en qué zona estás, no tus coordenadas GPS.</string>
     <string name="stations_location_choices_body">Usa ubicación aproximada o elige provincia y, si quieres, municipio sin dar permiso. Si el mapa se centra en ti, OpenFreeMap recibe referencias que pueden indicar en qué zona estás, no tus coordenadas GPS.</string>
+    <string name="vehicle_thermal_fuel">Combustible térmico preferido</string>
+    <string name="vehicle_thermal_fuel_unspecified">Sin especificar</string>
+    <string name="vehicle_thermal_fuel_gasoline">Gasolina</string>
+    <string name="vehicle_thermal_fuel_diesel">Diésel</string>
+    <string name="vehicle_thermal_fuel_glp">GLP</string>
+    <string name="vehicle_thermal_fuel_gnc">GNC</string>
+    <string name="stations_fuel_automatic">Selección automática. Gasolina 95 es la opción inicial para gasolina, no una confirmación de compatibilidad.</string>
+    <string name="stations_fuel_manual">Selección manual</string>
+    <string name="stations_fuel_legacy">Selección anterior · origen desconocido</string>
+    <string name="stations_fuel_gnc_unavailable">No hay un filtro de GNC. Se conserva el combustible seleccionado.</string>
+    <string name="stations_fuel_no_suggestion">No hay un combustible del vehículo que aplicar. Se conserva el filtro actual.</string>
+    <string name="stations_use_vehicle_fuel">Usar combustible de mi vehículo</string>
+    <string name="stations_fuel_vehicle_pending">La información del vehículo aún no está disponible. Se conserva el filtro actual.</string>
 </resources>

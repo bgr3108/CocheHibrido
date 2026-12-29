@@ -200,7 +200,7 @@ private fun VehicleSummaryCard(
                 Text(
                     listOfNotNull(
                         summary.vehicle.year?.toString(),
-                        summary.vehicle.type?.toDisplayName()
+                        vehiclePropulsionDescription(summary.vehicle.type, summary.vehicle.preferredThermalFuel)
                     ).joinToString(" · "),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium
@@ -253,7 +253,9 @@ private fun VehicleDetailsDialog(
                 DetailLine("Marca", vehicle.brand)
                 DetailLine("Modelo", vehicle.model)
                 vehicle.year?.let { DetailLine("Año", it.toString()) }
-                vehicle.type?.let { DetailLine("Propulsión", it.toDisplayName()) }
+                vehiclePropulsionDescription(vehicle.type, vehicle.preferredThermalFuel)?.let {
+                    DetailLine("Propulsión", it)
+                }
                 if (vehicle.type.supportsFuelEntries && vehicle.fuelTankCapacity > 0.0) {
                     DetailLine("Capacidad de depósito", "${vehicle.fuelTankCapacity.toSpanishDecimal()} L")
                 }
@@ -282,3 +284,19 @@ internal fun com.bgr3108.kilonom.data.VehicleType.toDisplayName(): String =
         .replace("electrico", "eléctrico")
         .replace("diesel", "diésel")
         .replaceFirstChar { it.titlecase() }
+
+internal fun vehiclePropulsionDescription(
+    type: com.bgr3108.kilonom.data.VehicleType?,
+    fuel: com.bgr3108.kilonom.data.ThermalFuel?
+): String? {
+    val propulsion = type?.toDisplayName()
+    if (type == com.bgr3108.kilonom.data.VehicleType.ELECTRICO) return propulsion
+    val fuelName = when (fuel) {
+        com.bgr3108.kilonom.data.ThermalFuel.GASOLINA -> "Gasolina"
+        com.bgr3108.kilonom.data.ThermalFuel.DIESEL -> "Diésel"
+        com.bgr3108.kilonom.data.ThermalFuel.GLP -> "GLP"
+        com.bgr3108.kilonom.data.ThermalFuel.GNC -> "GNC"
+        null -> "Sin especificar"
+    }
+    return listOfNotNull(propulsion, fuelName.takeUnless { it == propulsion }).joinToString(" · ")
+}

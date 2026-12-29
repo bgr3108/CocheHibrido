@@ -52,6 +52,22 @@ import kotlin.time.Duration.Companion.seconds
 @RunWith(AndroidJUnit4::class)
 @SdkSuppress(minSdkVersion = 29)
 class VehicleFormRestorationTest {
+    @Test fun savedFuelWinsOverCatalogAndExplicitClearSurvivesRecreation() = runBlocking {
+        fixture(initialVehicle = INITIAL.copy(preferredThermalFuel = ThermalFuel.GLP)) { f, scenario ->
+            f.awaitText("GLP")
+            f.click("Guardar")
+            assertEquals(ThermalFuel.GLP, f.submitted?.preferredThermalFuel)
+            assertEquals(ThermalFuelEdit.Keep, f.submittedFuelEdit)
+            f.click("Combustible térmico preferido")
+            f.click("Sin especificar")
+            scenario.recreate()
+            f.awaitText("Sin especificar")
+            f.click("Guardar")
+            assertNull(f.submitted?.preferredThermalFuel)
+            assertEquals(ThermalFuelEdit.Clear, f.submittedFuelEdit)
+        }
+    }
+
     @Test fun openAssistantRestoresMultipleAnswersOmissionsAndEditingFields() = runBlocking {
         fixture { f, scenario ->
             f.fillAssistant()
@@ -103,6 +119,7 @@ class VehicleFormRestorationTest {
             assertEquals(5678.0, f.submitted?.initialKm)
             assertEquals("MarcaMoto", f.submitted?.brand)
             assertEquals("ModeloMoto", f.submitted?.model)
+            assertEquals(ThermalFuel.GASOLINA, f.submitted?.preferredThermalFuel)
         }
     }
 
@@ -190,9 +207,10 @@ class VehicleFormRestorationTest {
     private suspend fun fixture(
         source: Catalog = Catalog(),
         waitForForm: Boolean = true,
+        initialVehicle: Vehicle = INITIAL,
         test: suspend (Fixture, ActivityScenario<OperationTestActivity>) -> Unit
     ) {
-        val f = Fixture(source)
+        val f = Fixture(source, initialVehicle)
         OperationTestActivity.content = { f.Content(it) }
         try {
             ActivityScenario.launch(OperationTestActivity::class.java).use { scenario ->
@@ -212,12 +230,13 @@ class VehicleFormRestorationTest {
         val loader = VehicleSelectionLoader(viewModelScope, source, category)
     }
 
-    private class Fixture(val source: Catalog) {
+    private class Fixture(val source: Catalog, private val initialVehicle: Vehicle) {
         lateinit var model: SelectorModel
         private lateinit var registry: SaveableStateRegistry
         var restoredValues: Map<String, List<Any?>>? = null
         val submissions = AtomicInteger()
         var submitted: Vehicle? = null
+        var submittedFuelEdit: ThermalFuelEdit? = null
 
         @Composable fun Content(activity: OperationTestActivity) {
             model = ViewModelProvider(activity, viewModelFactory { initializer { SelectorModel(source) } })[SelectorModel::class.java]
@@ -230,11 +249,15 @@ class VehicleFormRestorationTest {
                 MaterialTheme {
                     VehicleSelectionContent(state, model.loader::retry) { catalog ->
                         VehicleForm(
-                            title = "Formulario de producción", initialVehicle = INITIAL,
+                            title = "Formulario de producción", initialVehicle = initialVehicle,
                             selectionCatalog = catalog, selectedCategory = category,
                             onCategoryChanged = { model.category.value = it }, catalogEditable = true,
                             isSaving = false, errorMessage = null,
-                            onSubmit = { submitted = it; submissions.incrementAndGet() }
+                            onSubmit = { vehicle, fuelEdit ->
+                                submitted = vehicle
+                                submittedFuelEdit = fuelEdit
+                                submissions.incrementAndGet()
+                            }
                         )
                     }
                 }
