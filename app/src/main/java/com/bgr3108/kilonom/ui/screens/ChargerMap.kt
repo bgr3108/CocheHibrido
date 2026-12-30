@@ -21,10 +21,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.UiComposable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.bgr3108.kilonom.R
 import com.bgr3108.kilonom.chargers.ChargerListItem
 import com.bgr3108.kilonom.chargers.chargersForMap
+import com.bgr3108.kilonom.chargers.formatPower
 import com.bgr3108.kilonom.stations.StationCoordinates
 import com.bgr3108.kilonom.stations.StationLocationFix
 import com.bgr3108.kilonom.stations.StationMapBounds
@@ -40,7 +46,13 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.maplibre.compose.expressions.dsl.Feature
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.dsl.convertToString
+import org.maplibre.compose.expressions.dsl.format
+import org.maplibre.compose.expressions.dsl.image
 import org.maplibre.compose.expressions.dsl.not
+import org.maplibre.compose.expressions.dsl.span
+import org.maplibre.compose.expressions.dsl.textOffset
+import org.maplibre.compose.expressions.value.IconTextFit
+import org.maplibre.compose.expressions.value.SymbolAnchor
 import org.maplibre.compose.camera.CameraAnimation
 import org.maplibre.compose.interaction.ClickEvent
 import org.maplibre.compose.interaction.ClickResult
@@ -56,6 +68,8 @@ import org.maplibre.compose.overlay.MaplibreLogo
 import org.maplibre.compose.sources.GeoJsonData
 import org.maplibre.compose.sources.rememberGeoJsonSource
 import org.maplibre.compose.style.BaseStyle
+import org.maplibre.compose.util.DpPadding
+import org.maplibre.compose.util.ImageStretch
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import kotlin.time.Duration.Companion.milliseconds
@@ -127,6 +141,11 @@ private fun ChargerMapContent(
     val scope = rememberCoroutineScope()
     var activeMapState by remember { mutableStateOf<org.maplibre.compose.map.MapState?>(null) }
     val locationGeoJson = remember(currentLocation) { currentLocation.toChargerLocationGeoJson() }
+    val capsule = painterResource(R.drawable.station_price_capsule)
+    val labelColor = MaterialTheme.colorScheme.onSurface
+    val operatorColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val capsuleColor = Color(0xFF26A69A).copy(alpha = 0.18f)
+        .compositeOver(MaterialTheme.colorScheme.surface)
     val mapState = rememberMapState(
         baseStyle = BaseStyle.Uri(OPEN_FREE_MAP_STYLE_URL),
         initialCameraPosition = cameraSelection.manualCamera ?: chargerInitialCamera
@@ -145,6 +164,26 @@ private fun ChargerMapContent(
             textSize = const(12.sp), textColor = const(Color.White), textAllowOverlap = const(true), textIgnorePlacement = const(true)
         )
         CircleLayer("charger-points", chargerSource, filter = !isCluster, color = const(Color(0xFF26A69A)), radius = const(8.dp), strokeColor = const(Color.White), strokeWidth = const(2.dp), hitPadding = 12.dp)
+        SymbolLayer(
+            id = CHARGER_LABEL_LAYER,
+            source = chargerSource,
+            filter = Feature.has(CHARGER_LABEL_OPERATOR),
+            minZoom = 14f,
+            iconImage = image(capsule, stretch = chargerCapsuleStretch, colorFilter = ColorFilter.tint(capsuleColor)),
+            iconTextFit = const(IconTextFit.Both),
+            iconAllowOverlap = const(false),
+            textField = format(
+                span(Feature[CHARGER_LABEL_OPERATOR].convertToString(), textColor = const(operatorColor), textSize = const(0.78f.em)),
+                span(Feature[CHARGER_LABEL_POWER].convertToString())
+            ),
+            textFont = const(listOf("Noto Sans Regular")),
+            textSize = const(13.sp),
+            textColor = const(labelColor),
+            textAnchor = const(SymbolAnchor.Bottom),
+            textOffset = textOffset(0.dp, (-14).dp),
+            textPadding = const(4.dp),
+            textAllowOverlap = const(false)
+        )
         UserLocationLayers(locationSource)
     }
     LaunchedEffect(mapState) { activeMapState = mapState }
@@ -237,7 +276,15 @@ internal fun prepareChargerMap(
 internal fun List<ChargerListItem>.toChargerGeoJson(): String = chargersForMap(this).joinToString(
     prefix = "{\"type\":\"FeatureCollection\",\"features\":[", postfix = "]}"
 ) { charger ->
-    "{\"type\":\"Feature\",\"id\":${charger.externalId.toChargerJsonString()},\"properties\":{\"charger_id\":${charger.externalId.toChargerJsonString()}},\"geometry\":{\"type\":\"Point\",\"coordinates\":[${charger.longitude},${charger.latitude}]}}"
+    val source = StationBrandSource.RIPREE
+    val operator = stationBrands.identifier(source, charger.operatorName) ?: source.genericIdentifier.orEmpty()
+    val power = charger.maxPowerKw?.takeIf { it.isFinite() && it >= 0.0 }
+        ?.let { "${it.formatPower()} kW" }.orEmpty()
+    val prefix = if (power.isEmpty()) operator else "$operator · "
+    val id = charger.externalId.toChargerJsonString()
+    "{\"type\":\"Feature\",\"id\":$id,\"properties\":{\"charger_id\":$id," +
+        "\"$CHARGER_LABEL_OPERATOR\":${prefix.toChargerJsonString()},\"$CHARGER_LABEL_POWER\":${power.toChargerJsonString()}}," +
+        "\"geometry\":{\"type\":\"Point\",\"coordinates\":[${charger.longitude},${charger.latitude}]}}"
 }
 
 internal fun chargerIdFromFeature(properties: JsonObject?, featureId: JsonPrimitive?): String? =
@@ -259,4 +306,11 @@ private fun String.toChargerJsonString(): String = buildString {
     append('"')
 }
 private val chargerInitialCamera = org.maplibre.compose.camera.CameraPosition(center = Position(longitude = -3.7, latitude = 40.2), zoom = 4.4)
-private val chargerInteractiveLayerIds = setOf("charger-clusters", "charger-points")
+private const val CHARGER_LABEL_LAYER = "charger-labels"
+private const val CHARGER_LABEL_OPERATOR = "charger_label_operator"
+private const val CHARGER_LABEL_POWER = "charger_label_power"
+private val chargerCapsuleStretch = ImageStretch.capInsets(
+    stretch = DpPadding(8.dp, 8.dp, 8.dp, 8.dp),
+    content = DpPadding(7.dp, 4.dp, 7.dp, 4.dp)
+)
+private val chargerInteractiveLayerIds = setOf("charger-clusters", "charger-points", CHARGER_LABEL_LAYER)

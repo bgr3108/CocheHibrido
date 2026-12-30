@@ -9,23 +9,47 @@ import com.bgr3108.kilonom.stations.StationMapBoundsRow
 import androidx.paging.PagingSource
 import kotlinx.coroutines.flow.Flow
 
+// The cached installation maximum already summarises all connector types. Only a
+// connector-type filter needs the indexed per-installation connector lookup.
+private const val VALID_INSTALLATION_POWER = """CASE
+    WHEN i.maxPowerKw BETWEEN 0.0 AND 1.7976931348623157e308 THEN i.maxPowerKw END"""
+
+private const val MATCHING_CONNECTOR = """
+    c.installationId = i.externalId AND c.connectorType IN (:connectorCodes)
+    AND (:minimumPowerKw IS NULL OR
+        (c.maxPowerKw BETWEEN 0.0 AND 1.7976931348623157e308 AND c.maxPowerKw >= :minimumPowerKw))
+"""
+
+private const val MATCHING_MAX_POWER = """(
+    SELECT MAX(c.maxPowerKw) FROM charger_connectors c
+    WHERE """ + MATCHING_CONNECTOR + """ AND c.maxPowerKw BETWEEN 0.0 AND 1.7976931348623157e308
+)"""
+private const val INSTALLATION_POWER_MATCHES =
+    "(:minimumPowerKw IS NULL OR (" + VALID_INSTALLATION_POWER + ") >= :minimumPowerKw)"
+private const val HAS_MATCHING_CONNECTOR =
+    "EXISTS (SELECT 1 FROM charger_connectors c WHERE " + MATCHING_CONNECTOR + ")"
+private const val CHARGER_MATCHES = "CASE WHEN :connectorFilterEnabled = 0 THEN " +
+    INSTALLATION_POWER_MATCHES + " ELSE " + HAS_MATCHING_CONNECTOR + " END"
+private const val FILTERED_POWER = "CASE WHEN :connectorFilterEnabled = 0 THEN " +
+    VALID_INSTALLATION_POWER + " ELSE " + MATCHING_MAX_POWER + " END"
+
+private const val CHARGER_COLUMNS = """
+    SELECT externalId, name, operatorName, address, municipality, province, schedule, latitude, longitude,
+           sourceUpdatedAtMillis,
+"""
+private const val FILTERED_CHARGER_ROWS = CHARGER_COLUMNS + FILTERED_POWER +
+    " AS maxPowerKw, connectorTypesEncoded FROM charger_installations i WHERE " + CHARGER_MATCHES + " "
+
 @Dao
 interface ChargerCacheDao {
-    @Query("""
-        SELECT externalId, name, operatorName, address, municipality, province, schedule, latitude, longitude,
-               sourceUpdatedAtMillis, maxPowerKw, connectorTypesEncoded
-        FROM charger_installations i
-        WHERE (:connectorFilterEnabled = 0 OR EXISTS (
-            SELECT 1 FROM charger_connectors c
-            WHERE c.installationId = i.externalId AND c.connectorType IN (:connectorCodes)
-        ))
-          AND (:minimumPowerKw IS NULL OR i.maxPowerKw >= :minimumPowerKw)
+    @Query("SELECT * FROM (" + FILTERED_CHARGER_ROWS + """
           AND (:operatorName IS NULL OR i.operatorName = :operatorName)
           AND i.latitude BETWEEN :south AND :north
           AND ((:crossesAntimeridian = 0 AND i.longitude BETWEEN :west AND :east)
             OR (:crossesAntimeridian = 1 AND (i.longitude >= :west OR i.longitude <= :east)))
-        ORDER BY CASE WHEN :sortByName = 1 THEN COALESCE(i.operatorName, i.name) END COLLATE NOCASE,
-                 CASE WHEN :sortByName = 0 THEN i.maxPowerKw END DESC, i.name COLLATE NOCASE
+        ) AS filtered
+        ORDER BY CASE WHEN :sortByName = 1 THEN COALESCE(operatorName, name) END COLLATE NOCASE,
+                 CASE WHEN :sortByName = 0 THEN maxPowerKw END DESC, name COLLATE NOCASE, externalId
     """)
     fun pagingChargersInMapArea(
         connectorFilterEnabled: Int, connectorCodes: List<String>, minimumPowerKw: Double?,
@@ -60,19 +84,11 @@ interface ChargerCacheDao {
     @Query("SELECT installationId, connectorType, maxPowerKw FROM charger_connectors")
     fun observeConnectorSummaries(): Flow<List<ChargerConnectorSummary>>
 
-    @Query("""
-        SELECT externalId, name, operatorName, address, municipality, province, schedule, latitude, longitude,
-               sourceUpdatedAtMillis, maxPowerKw, connectorTypesEncoded
-        FROM charger_installations i
-        WHERE (:connectorFilterEnabled = 0 OR EXISTS (
-            SELECT 1 FROM charger_connectors c
-            WHERE c.installationId = i.externalId AND c.connectorType IN (:connectorCodes)
-        ))
-          AND (:minimumPowerKw IS NULL OR i.maxPowerKw >= :minimumPowerKw)
+    @Query(FILTERED_CHARGER_ROWS + """
           AND (:operatorName IS NULL OR i.operatorName = :operatorName)
           AND (:province IS NULL OR i.province = :province)
           AND (:municipality IS NULL OR i.municipality = :municipality)
-        ORDER BY i.maxPowerKw DESC, i.name COLLATE NOCASE
+        ORDER BY maxPowerKw DESC, i.name COLLATE NOCASE, i.externalId
     """)
     fun pagingChargersByPower(
         connectorFilterEnabled: Int,
@@ -83,19 +99,11 @@ interface ChargerCacheDao {
         municipality: String?
     ): PagingSource<Int, ChargerListRow>
 
-    @Query("""
-        SELECT externalId, name, operatorName, address, municipality, province, schedule, latitude, longitude,
-               sourceUpdatedAtMillis, maxPowerKw, connectorTypesEncoded
-        FROM charger_installations i
-        WHERE (:connectorFilterEnabled = 0 OR EXISTS (
-            SELECT 1 FROM charger_connectors c
-            WHERE c.installationId = i.externalId AND c.connectorType IN (:connectorCodes)
-        ))
-          AND (:minimumPowerKw IS NULL OR i.maxPowerKw >= :minimumPowerKw)
+    @Query(FILTERED_CHARGER_ROWS + """
           AND (:operatorName IS NULL OR i.operatorName = :operatorName)
           AND (:province IS NULL OR i.province = :province)
           AND (:municipality IS NULL OR i.municipality = :municipality)
-        ORDER BY COALESCE(i.operatorName, i.name) COLLATE NOCASE, i.name COLLATE NOCASE
+        ORDER BY COALESCE(i.operatorName, i.name) COLLATE NOCASE, i.name COLLATE NOCASE, i.externalId
     """)
     fun pagingChargersByName(
         connectorFilterEnabled: Int,
@@ -106,15 +114,7 @@ interface ChargerCacheDao {
         municipality: String?
     ): PagingSource<Int, ChargerListRow>
 
-    @Query("""
-        SELECT externalId, name, operatorName, address, municipality, province, schedule, latitude, longitude,
-               sourceUpdatedAtMillis, maxPowerKw, connectorTypesEncoded
-        FROM charger_installations i
-        WHERE (:connectorFilterEnabled = 0 OR EXISTS (
-            SELECT 1 FROM charger_connectors c
-            WHERE c.installationId = i.externalId AND c.connectorType IN (:connectorCodes)
-        ))
-          AND (:minimumPowerKw IS NULL OR i.maxPowerKw >= :minimumPowerKw)
+    @Query(FILTERED_CHARGER_ROWS + """
           AND (:operatorName IS NULL OR i.operatorName = :operatorName)
           AND (:province IS NULL OR i.province = :province)
           AND (:municipality IS NULL OR i.municipality = :municipality)
@@ -130,15 +130,7 @@ interface ChargerCacheDao {
     ): Flow<List<ChargerListRow>>
 
     /** Map-only query: filters remain identical to the list, while coordinates are limited to its viewport. */
-    @Query("""
-        SELECT externalId, name, operatorName, address, municipality, province, schedule, latitude, longitude,
-               sourceUpdatedAtMillis, maxPowerKw, connectorTypesEncoded
-        FROM charger_installations i
-        WHERE (:connectorFilterEnabled = 0 OR EXISTS (
-            SELECT 1 FROM charger_connectors c
-            WHERE c.installationId = i.externalId AND c.connectorType IN (:connectorCodes)
-        ))
-          AND (:minimumPowerKw IS NULL OR i.maxPowerKw >= :minimumPowerKw)
+    @Query(FILTERED_CHARGER_ROWS + """
           AND (:operatorName IS NULL OR i.operatorName = :operatorName)
           AND (:province IS NULL OR i.province = :province)
           AND (:municipality IS NULL OR i.municipality = :municipality)
@@ -168,11 +160,7 @@ interface ChargerCacheDao {
         SELECT MIN(i.latitude) AS south, MIN(i.longitude) AS west,
                MAX(i.latitude) AS north, MAX(i.longitude) AS east
         FROM charger_installations i
-        WHERE (:connectorFilterEnabled = 0 OR EXISTS (
-            SELECT 1 FROM charger_connectors c
-            WHERE c.installationId = i.externalId AND c.connectorType IN (:connectorCodes)
-        ))
-          AND (:minimumPowerKw IS NULL OR i.maxPowerKw >= :minimumPowerKw)
+        WHERE """ + CHARGER_MATCHES + """
           AND (:operatorName IS NULL OR i.operatorName = :operatorName)
           AND (:province IS NULL OR i.province = :province)
           AND (:municipality IS NULL OR i.municipality = :municipality)
@@ -190,11 +178,10 @@ interface ChargerCacheDao {
      * Local candidates only. The common nearby path has no connector filter, so it must not
      * visit the 43k-row connector table merely to prove that no filter is active.
      */
-    @Query("""
-        SELECT externalId, name, operatorName, address, municipality, province, schedule, latitude, longitude,
-               sourceUpdatedAtMillis, maxPowerKw, connectorTypesEncoded
+    @Query(CHARGER_COLUMNS + VALID_INSTALLATION_POWER + """
+        AS maxPowerKw, connectorTypesEncoded
         FROM charger_installations i
-        WHERE (:minimumPowerKw IS NULL OR i.maxPowerKw >= :minimumPowerKw)
+        WHERE """ + INSTALLATION_POWER_MATCHES + """
           AND (:operatorName IS NULL OR i.operatorName = :operatorName)
           AND i.latitude BETWEEN :minLatitude AND :maxLatitude
           AND i.longitude BETWEEN :minLongitude AND :maxLongitude
@@ -209,15 +196,10 @@ interface ChargerCacheDao {
     ): Flow<List<ChargerListRow>>
 
     /** Same local candidate query when a connector filter is explicitly selected. */
-    @Query("""
-        SELECT externalId, name, operatorName, address, municipality, province, schedule, latitude, longitude,
-               sourceUpdatedAtMillis, maxPowerKw, connectorTypesEncoded
+    @Query(CHARGER_COLUMNS + MATCHING_MAX_POWER + """
+        AS maxPowerKw, connectorTypesEncoded
         FROM charger_installations i
-        WHERE EXISTS (
-            SELECT 1 FROM charger_connectors c
-            WHERE c.installationId = i.externalId AND c.connectorType IN (:connectorCodes)
-        )
-          AND (:minimumPowerKw IS NULL OR i.maxPowerKw >= :minimumPowerKw)
+        WHERE """ + HAS_MATCHING_CONNECTOR + """
           AND (:operatorName IS NULL OR i.operatorName = :operatorName)
           AND i.latitude BETWEEN :minLatitude AND :maxLatitude
           AND i.longitude BETWEEN :minLongitude AND :maxLongitude

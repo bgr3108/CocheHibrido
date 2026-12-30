@@ -153,7 +153,9 @@ class ChargerRepository(
             )
         }
         return source.map { rows ->
-            withContext(Dispatchers.Default) { nearbyChargerSelection(rows.map(ChargerListRow::toListItem), origin) }
+            withContext(Dispatchers.Default) {
+                nearbyChargerSelection(rows.map(ChargerListRow::toListItem), origin, filter.sortOrder)
+            }
         }
     }
 
@@ -181,7 +183,7 @@ class ChargerRepository(
             crossesAntimeridian = if (bounds.crossesAntimeridian) 1 else 0
         ).map { rows ->
             withContext(Dispatchers.Default) {
-                filterAndSortChargers(rows.map(ChargerListRow::toListItem), filter.copy(sortOrder = ChargerSortOrder.DISTANCE), origin)
+                filterAndSortChargers(rows.map(ChargerListRow::toListItem), filter, origin)
                     .filter { it.distanceMeters?.let { distance -> distance <= radiusKm * 1_000 } == true }
             }
         }

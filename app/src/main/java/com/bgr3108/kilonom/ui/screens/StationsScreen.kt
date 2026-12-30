@@ -3,6 +3,7 @@ package com.bgr3108.kilonom.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -149,6 +150,7 @@ private fun FuelStationsContent(innerPadding: PaddingValues, viewModel: Stations
             error = state.refreshError,
             downloadedAtMillis = state.metadata?.downloadedAtMillis,
             succeeded = state.refreshSucceeded,
+            mapMode = state.viewMode == StationsViewMode.MAP,
             onRefresh = viewModel::refreshActiveContent
         )
         val showPrecise = !showFilters && !state.showLocationIntro && selectedStation == null
@@ -713,17 +715,15 @@ private fun StationCard(item: StationListItem, onSelected: (StationListItem) -> 
         modifier = Modifier.fillMaxWidth().clickable { onSelected(item) },
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(12.dp)) {
+          val compact = maxWidth.value / androidx.compose.ui.platform.LocalDensity.current.fontScale < 300f
+          val details: @Composable (Modifier) -> Unit = { modifier ->
+          Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(item.name, style = MaterialTheme.typography.titleMedium)
             Text(
-                listOf(item.address, item.municipality, item.province).filter(String::isNotBlank).joinToString(" · "),
+                stationAddress(item.address, item.municipality, item.province),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                "${item.productName}: ${"%.3f".format(java.util.Locale.forLanguageTag("es-ES"), item.price)} €",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary
             )
             item.distanceMeters?.let { distance ->
                 if (locationFix != null) Text(distance.toStationDistanceLabel(locationFix),
@@ -732,9 +732,33 @@ private fun StationCard(item: StationListItem, onSelected: (StationListItem) -> 
             item.sourceUpdatedAtMillis?.let {
                 Text("Actualizado: ${it.toDisplayDateTime()}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+          }
+          }
+          val price: @Composable () -> Unit = {
+          if (item.hasSelectedFuel && item.price.isFinite() && item.price > 0) {
+            Column(horizontalAlignment = Alignment.End) {
+                Text(item.price.toStationPriceDisplay(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                Text(item.productName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+          }
+          }
+          if (compact) {
+              Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                  price()
+                  details(Modifier.fillMaxWidth())
+              }
+          } else {
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  details(Modifier.weight(1f))
+                  price()
+              }
+          }
         }
     }
 }
+
+internal fun stationAddress(address: String, municipality: String, province: String): String =
+    listOf(address, municipality, province).filter(String::isNotBlank).distinctBy { it.trim().lowercase(java.util.Locale.ROOT) }.joinToString(" · ")
 
 @Composable
 private fun StationDetailsSheet(

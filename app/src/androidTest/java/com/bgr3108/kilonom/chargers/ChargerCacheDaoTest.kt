@@ -1,5 +1,8 @@
 package com.bgr3108.kilonom.chargers
 
+import com.bgr3108.kilonom.stations.StationMapBounds
+import com.bgr3108.kilonom.stations.StationCoordinates
+
 import androidx.room.Room
 import androidx.paging.PagingSource
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -150,6 +153,89 @@ class ChargerCacheDaoTest {
         assertEquals(50.0, page.data.single().maxPowerKw!!, 0.0)
         assertEquals(listOf("Las Palmas"), dao.observeProvinces().first())
         assertEquals(listOf("Las Palmas"), dao.observeMunicipalities("Las Palmas").first())
+    }
+
+    @Test
+    fun mixedConnectors_projectAndSortOnlyMatchingPowerAcrossManualScopes() = runBlocking {
+        val connectors = listOf(
+            connector("mixed|1", "mixed", 22.0),
+            connector("mixed|2", "mixed", 11.0),
+            connector("mixed|3", "mixed", 150.0, "IEC_62196_T2_COMBO"),
+            connector("mid|1", "mid", 50.0),
+            connector("mid|2", "mid", 75.0),
+            connector("unknown|1", "unknown", null),
+            connector("other|1", "other", 300.0)
+        )
+        val installations = listOf(
+            installation("mixed"), installation("mid"), installation("unknown"),
+            installation("other", municipality = "Otra", longitude = -16.0)
+        ).withConnectorSummaries(connectors)
+        dao.replaceCache(installations, connectors, ChargerCacheMetadataEntity(
+            downloadedAtMillis = 1L, sourceUpdatedAtMillis = null, sourceUrl = "https://ripree.test"
+        ))
+        val codes = ChargerConnectorType.TYPE_2.sourceValues.toList()
+        val area = StationMapBounds(28.0, -15.6, 28.3, -15.2)
+        val repository = ChargerRepository(database, dao)
+        val filter = ChargerFilter(connectorType = ChargerConnectorType.TYPE_2,
+            province = "Las Palmas", municipality = "Las Palmas")
+        val params = PagingSource.LoadParams.Refresh<Int>(null, 20, false)
+        for ((minimum, expected) in listOf(
+            null to linkedMapOf("mid" to 75.0, "mixed" to 22.0, "unknown" to null),
+            22.0 to linkedMapOf("mid" to 75.0, "mixed" to 22.0),
+            50.0 to linkedMapOf("mid" to 75.0),
+            100.0 to emptyMap<String, Double?>()
+        )) {
+            val scoped = filter.copy(minimumPowerKw = minimum)
+            val powerPage = dao.pagingChargersByPower(1, codes, minimum, null, filter.province, filter.municipality)
+                .load(params).requirePage().data
+            assertEquals(expected.toList(), powerPage.map { it.externalId to it.maxPowerKw })
+            val namePage = dao.pagingChargersByName(1, codes, minimum, null, filter.province, filter.municipality)
+                .load(params).requirePage().data
+            assertEquals(expected.toSortedMap().toList(), namePage.map { it.externalId to it.maxPowerKw })
+            val areaPage = dao.pagingChargersInMapArea(1, codes, minimum, null,
+                area.south, area.west, area.north, area.east, 0, 0).load(params).requirePage().data
+            assertEquals(expected.toList(), areaPage.map { it.externalId to it.maxPowerKw })
+            assertEquals(expected, repository.observeChargers(scoped, null).first().associate { it.externalId to it.maxPowerKw })
+            assertEquals(expected, repository.observeChargersForMap(scoped, area, null).first().associate { it.externalId to it.maxPowerKw })
+            assertEquals(expected, repository.observeChargersInMapArea(scoped, area).first().associate { it.externalId to it.maxPowerKw })
+        }
+        val unfiltered = filter.copy(connectorType = null)
+        assertEquals(mapOf("mixed" to 150.0, "mid" to 75.0, "unknown" to null),
+            repository.observeChargersForMap(unfiltered, area, null).first().associate { it.externalId to it.maxPowerKw })
+        assertEquals(listOf("mixed" to 150.0), repository.observeChargersForMap(
+            unfiltered.copy(minimumPowerKw = 100.0), area, null).first().map { it.externalId to it.maxPowerKw })
+    }
+
+    @Test
+    fun nearbyRadiusAndManualFrameIgnoreIncompatibleConnectors() = runBlocking {
+        val origin = StationCoordinates(28.1, -15.4)
+        val close = (1..12).map { installation("no-$it", latitude = 28.1 + it * 0.001) }
+        val eligible = (1..12).map { installation("yes-$it", latitude = 28.25 + it * 0.001) }
+        val far = installation("far", latitude = 28.42)
+        val connectors = close.flatMap {
+            listOf(connector("${it.externalId}/type2", it.externalId, 22.0),
+                connector("${it.externalId}/ccs", it.externalId, 350.0, "IEC_62196_T2_COMBO"))
+        } + eligible.flatMap {
+            val power = 50.0 + it.externalId.substringAfter('-').toInt()
+            listOf(connector("${it.externalId}/type2", it.externalId, power),
+                connector("${it.externalId}/ccs", it.externalId, 150.0, "IEC_62196_T2_COMBO"))
+        } + connector("far/type2", "far", 100.0)
+        dao.replaceCache((close + eligible + far).withConnectorSummaries(connectors), connectors,
+            ChargerCacheMetadataEntity(downloadedAtMillis = 1L, sourceUpdatedAtMillis = null, sourceUrl = "https://ripree.test"))
+        val filter = ChargerFilter(connectorType = ChargerConnectorType.TYPE_2, minimumPowerKw = 50.0)
+        val repository = ChargerRepository(database, dao)
+        val selection = repository.observeNearbyChargerSelection(filter, origin).first()
+        assertEquals(25.0, selection.radiusKm, 0.0)
+        val expected = (12 downTo 1).map { "yes-$it" to 50.0 + it }
+        assertEquals(expected, selection.items.map { it.externalId to it.maxPowerKw })
+        val viewport = StationMapBounds(28.0, -15.5, 28.5, -15.3)
+        assertEquals(expected, repository.observeNearbyChargersForMap(filter, origin, viewport, selection.radiusKm)
+            .first().map { it.externalId to it.maxPowerKw })
+        assertTrue(repository.observeNearbyChargersForMap(filter, origin, viewport.copy(north = 28.2), selection.radiusKm)
+            .first().isEmpty())
+        assertEquals(eligible.first().latitude!!, requireNotNull(repository.observeChargerMapBounds(
+            filter.copy(province = "Las Palmas", municipality = "Las Palmas")
+        ).first()).south, 0.0)
     }
 
     @Test
@@ -330,7 +416,7 @@ class ChargerCacheDaoTest {
         latitude = latitude, longitude = longitude, sourceUpdatedAtMillis = null
     )
 
-    private fun connector(id: String, installationId: String, power: Double, type: String = "IEC_62196_T2") = ChargerConnectorEntity(
+    private fun connector(id: String, installationId: String, power: Double?, type: String = "IEC_62196_T2") = ChargerConnectorEntity(
         externalId = id, installationId = installationId, pointId = null, pointCode = null,
         connectorType = type, chargeType = "AC", connectorFormat = "Cable",
         maxPowerKw = power, voltage = null, amperage = null

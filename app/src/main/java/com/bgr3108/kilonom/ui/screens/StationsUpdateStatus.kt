@@ -10,7 +10,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import java.text.DateFormat
+import androidx.compose.ui.platform.LocalContext
+import android.text.format.DateFormat
 import java.util.Date
 
 /** Public-cache status remains available independently of the chosen search area. */
@@ -21,14 +22,23 @@ internal fun StationsUpdateStatus(
     refreshing: Boolean,
     error: String?,
     succeeded: Boolean,
+    mapMode: Boolean = false,
     onRefresh: () -> Unit
 ) {
+    val context = LocalContext.current
+    if (mapMode) {
+        stationUpdateStatusMessage(downloadedAtMillis != null, stale, refreshing, error, succeeded)?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
+        return
+    }
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 downloadedAtMillis?.takeIf { it > 0 }?.let {
                     Text(
-                        "Última actualización: ${DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it))}",
+                        "Última actualización: ${DateFormat.getDateFormat(context).format(Date(it))} ${DateFormat.getTimeFormat(context).format(Date(it))}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

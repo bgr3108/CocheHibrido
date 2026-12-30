@@ -227,20 +227,22 @@ internal fun filterAndSortChargers(
             charger.coordinatesOrNull()?.let(start::distanceToMeters)
         })
     }
-    .sortedWith(
-        when (filter.sortOrder) {
+    .sortedWith(chargerOrder(filter.sortOrder))
+    .toList()
+
+private fun chargerOrder(sortOrder: ChargerSortOrder): Comparator<ChargerListItem> =
+        when (sortOrder) {
             ChargerSortOrder.DISTANCE -> compareBy<ChargerListItem> { it.distanceMeters == null }
                 .thenBy { it.distanceMeters ?: Double.MAX_VALUE }.thenBy { it.name }
             ChargerSortOrder.POWER -> compareByDescending<ChargerListItem> { it.maxPowerKw ?: Double.NEGATIVE_INFINITY }
                 .thenBy { it.name }
             ChargerSortOrder.NAME -> compareBy<ChargerListItem> { it.operatorName ?: it.name }.thenBy { it.name }
         }
-    )
-    .toList()
 
 internal fun nearbyChargerSelection(
     chargers: List<ChargerListItem>,
-    origin: StationCoordinates
+    origin: StationCoordinates,
+    sortOrder: ChargerSortOrder = ChargerSortOrder.DISTANCE
 ): NearbySearchResult<ChargerListItem> {
     val withDistance = chargers.mapNotNull { charger ->
         charger.coordinatesOrNull()?.let { point -> charger.copy(distanceMeters = origin.distanceToMeters(point)) }
@@ -253,7 +255,7 @@ internal fun nearbyChargerSelection(
     } ?: NEARBY_SEARCH_RADII_KM.last()
     val items = withDistance.asSequence()
         .filter { (it.distanceMeters ?: Double.MAX_VALUE) <= selectedRadiusKm * 1_000 }
-        .sortedWith(compareBy<ChargerListItem> { it.distanceMeters }.thenBy { it.name })
+        .sortedWith(chargerOrder(sortOrder))
         .toList()
     return NearbySearchResult(selectedRadiusKm, items)
 }

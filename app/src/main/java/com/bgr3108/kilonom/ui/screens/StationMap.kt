@@ -43,6 +43,18 @@ import org.maplibre.compose.expressions.dsl.Feature
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.dsl.convertToString
 import org.maplibre.compose.expressions.dsl.not
+import org.maplibre.compose.expressions.dsl.textOffset
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.res.painterResource
+import com.bgr3108.kilonom.R
+import org.maplibre.compose.expressions.dsl.format
+import org.maplibre.compose.expressions.dsl.image
+import org.maplibre.compose.expressions.dsl.span
+import org.maplibre.compose.expressions.value.IconTextFit
+import org.maplibre.compose.expressions.value.SymbolAnchor
+import org.maplibre.compose.util.DpPadding
+import org.maplibre.compose.util.ImageStretch
 import org.maplibre.compose.camera.CameraAnimation
 import org.maplibre.compose.interaction.ClickEvent
 import org.maplibre.compose.interaction.ClickResult
@@ -154,6 +166,10 @@ private fun StationMapContent(
     val scope = rememberCoroutineScope()
     var activeMapState by remember { mutableStateOf<org.maplibre.compose.map.MapState?>(null) }
     val locationGeoJson = currentLocation.toLocationGeoJson()
+    val labelColor = MaterialTheme.colorScheme.onSurface
+    val labelSecondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val labelBackground = MaterialTheme.colorScheme.surface
+    val capsule = painterResource(R.drawable.station_price_capsule)
     val mapState = rememberMapState(
         baseStyle = BaseStyle.Uri(OPEN_FREE_MAP_STYLE_URL),
         initialCameraPosition = cameraSelection.manualCamera ?: StationMapDefaults.initialCamera
@@ -200,6 +216,26 @@ private fun StationMapContent(
             strokeColor = const(Color.White),
             strokeWidth = const(2.dp),
             hitPadding = 12.dp
+        )
+        SymbolLayer(
+            id = STATION_LABELS_LAYER_ID,
+            source = stationSource,
+            filter = Feature.has(STATION_LABEL_PROPERTY),
+            minZoom = 14f,
+            iconImage = image(capsule, stretch = STATION_CAPSULE_STRETCH, colorFilter = ColorFilter.tint(labelBackground)),
+            iconTextFit = const(IconTextFit.Both),
+            iconAllowOverlap = const(false),
+            textField = format(
+                span(Feature[STATION_LABEL_PROPERTY].convertToString(), textColor = const(labelSecondary), textSize = const(0.78f.em)),
+                span(Feature[STATION_PRICE_PROPERTY].convertToString())
+            ),
+            textFont = const(listOf("Noto Sans Regular")),
+            textSize = const(13.sp),
+            textColor = const(labelColor),
+            textAnchor = const(SymbolAnchor.Bottom),
+            textOffset = textOffset(0.dp, (-13).dp),
+            textPadding = const(4.dp),
+            textAllowOverlap = const(false)
         )
         UserLocationLayers(userLocationSource)
     }
@@ -336,17 +372,28 @@ internal fun prepareStationMap(
     StationMapPreparation.Failed
 }
 
-/** Keeps station data local while serialising only valid point coordinates for the map source. */
+/** Serialises valid points and their compact, local display labels for the map source. */
 internal fun List<StationListItem>.toStationGeoJson(): String = stationGeoJsonForMapStations(stationsForMap(this))
 
 private fun stationGeoJsonForMapStations(stations: List<StationListItem>): String = stations
     .joinToString(prefix = "{\"type\":\"FeatureCollection\",\"features\":[", postfix = "]}") { station ->
         val latitude = checkNotNull(station.latitude)
         val longitude = checkNotNull(station.longitude)
+        val label = station.mapLabel()
         "{\"type\":\"Feature\",\"id\":${station.externalId.jsonString()}," +
-            "\"properties\":{\"$STATION_ID_PROPERTY\":${station.externalId.jsonString()}}," +
+            "\"properties\":{\"$STATION_ID_PROPERTY\":${station.externalId.jsonString()}$label}," +
             "\"geometry\":{\"type\":\"Point\",\"coordinates\":[$longitude,$latitude]}}"
     }
+
+private fun StationListItem.mapLabel(): String {
+    val identifier = stationBrands.identifier(StationBrandSource.MITECO, name)
+    val priceLabel = price.takeIf { hasSelectedFuel && it.isFinite() && it > 0.0 }
+        ?.toStationPriceDisplay()
+    if (identifier == null && priceLabel == null) return ""
+    val prefix = if (identifier != null && priceLabel != null) "$identifier · " else identifier.orEmpty()
+    return ",\"$STATION_LABEL_PROPERTY\":${prefix.jsonString()}," +
+        "\"$STATION_PRICE_PROPERTY\":${priceLabel.orEmpty().jsonString()}"
+}
 
 /** Resolves a stable MITECO identifier from a rendered map feature, never from its list index. */
 internal fun stationIdFromFeatureProperties(properties: JsonObject?, featureId: JsonPrimitive?): String? =
@@ -445,7 +492,15 @@ private const val CLUSTER_POINT_COUNT_PROPERTY = "point_count"
 private const val EMPTY_FEATURE_COLLECTION = "{\"type\":\"FeatureCollection\",\"features\":[]}"
 private const val STATION_CLUSTERS_LAYER_ID = "station-clusters"
 private const val STATION_POINTS_LAYER_ID = "station-points"
-private val STATION_INTERACTIVE_LAYER_IDS = setOf(STATION_CLUSTERS_LAYER_ID, STATION_POINTS_LAYER_ID)
+private const val STATION_LABELS_LAYER_ID = "station-labels"
+private const val STATION_LABEL_PROPERTY = "station_label"
+private const val STATION_PRICE_PROPERTY = "station_price"
+private val STATION_CAPSULE_STRETCH = ImageStretch.capInsets(
+    stretch = DpPadding(8.dp, 8.dp, 8.dp, 8.dp),
+    content = DpPadding(7.dp, 4.dp, 7.dp, 4.dp)
+)
+private val STATION_INTERACTIVE_LAYER_IDS =
+    setOf(STATION_CLUSTERS_LAYER_ID, STATION_POINTS_LAYER_ID, STATION_LABELS_LAYER_ID)
 private const val CLUSTER_ZOOM_INCREMENT = 2.0
 private const val MAX_CLUSTER_ZOOM = 18.0
 private val CLUSTER_ZOOM_ANIMATION_DURATION = 350.milliseconds

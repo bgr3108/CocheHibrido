@@ -6,6 +6,7 @@ import com.bgr3108.kilonom.R
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -117,6 +118,7 @@ internal fun ChargersContent(innerPadding: PaddingValues, viewModel: StationsVie
             error = chargerState.error,
             downloadedAtMillis = chargerState.metadata?.downloadedAtMillis,
             succeeded = chargerState.refreshSucceeded,
+            mapMode = state.viewMode == StationsViewMode.MAP,
             onRefresh = viewModel::refreshActiveContent
         )
         if (chargerState.hasCache) {
@@ -393,16 +395,41 @@ private fun ChargerCard(item: ChargerListItem, onSelected: (ChargerListItem) -> 
         Modifier.fillMaxWidth().clickable { onSelected(item) },
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(12.dp)) {
+          val compact = maxWidth.value / androidx.compose.ui.platform.LocalDensity.current.fontScale < 300f
+          val details: @Composable (Modifier) -> Unit = { modifier ->
+          Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(item.name, style = MaterialTheme.typography.titleMedium)
-            item.operatorName?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            Text(listOf(item.address, item.municipality, item.province).filter(String::isNotBlank).joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            item.maxPowerKw?.let { Text("Hasta ${it.formatPower()} kW", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary) }
+            val brand = stationBrands.resolve(StationBrandSource.RIPREE, item.operatorName)
+            (brand?.commercialName ?: item.operatorName)?.takeUnless { it.equals(item.name, ignoreCase = true) }?.let {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(stationAddress(item.address, item.municipality, item.province), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(item.connectorTypes.toPresentationConnectorNames().joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             item.distanceMeters?.let {
                 if (locationFix != null) Text(it.toStationDistanceLabel(locationFix),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+          }
+          }
+          val power: @Composable () -> Unit = {
+          item.maxPowerKw?.takeIf { it.isFinite() && it >= 0.0 }?.let {
+              Text("Hasta ${it.formatPower()} kW", style = MaterialTheme.typography.titleMedium,
+                  color = if (androidx.compose.foundation.isSystemInDarkTheme())
+                      androidx.compose.ui.graphics.Color(0xFF80CBC4) else androidx.compose.ui.graphics.Color(0xFF00695C))
+          }
+          }
+          if (compact) {
+              Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                  power()
+                  details(Modifier.fillMaxWidth())
+              }
+          } else {
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  details(Modifier.weight(1f))
+                  power()
+              }
+          }
         }
     }
 }

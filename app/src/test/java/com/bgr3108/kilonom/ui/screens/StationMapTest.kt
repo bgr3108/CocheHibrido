@@ -22,6 +22,26 @@ class StationMapTest {
     }
 
     @Test
+    fun labelsUseCurrentFuelPriceAndNeverDisplayInvalidPrices() {
+        val item = station("station-a", 28.1, -15.4).copy(name = "Área Norte")
+        val gasoline = listOf(item).toStationGeoJson()
+        val diesel = listOf(item.copy(productCode = "gasoleo_a", price = 1.429)).toStationGeoJson()
+        assertTrue(gasoline.contains("\"station_label\":\"ÁN · \",\"station_price\":\"1,500 €/L\""))
+        assertTrue(diesel.contains("\"station_label\":\"ÁN · \",\"station_price\":\"1,429 €/L\""))
+        assertFalse(diesel.contains("1,500"))
+        for (invalid in listOf(
+            item.copy(hasSelectedFuel = false),
+            item.copy(price = Double.NaN),
+            item.copy(price = Double.POSITIVE_INFINITY),
+            item.copy(price = 0.0),
+            item.copy(price = -1.0)
+        )) {
+            assertTrue(listOf(invalid).toStationGeoJson().contains("\"station_label\":\"ÁN\",\"station_price\":\"\""))
+        }
+        assertFalse(listOf(item.copy(name = "", price = 0.0)).toStationGeoJson().contains("station_label"))
+    }
+
+    @Test
     fun preparationFailure_returnsSafeStateInsteadOfThrowingIntoCompose() {
         val preparation = prepareStationMap(listOf(station("station-a", 28.1, -15.4))) {
             error("Synthetic serialization failure")

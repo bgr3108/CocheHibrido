@@ -43,7 +43,8 @@ class MapAreaRoomTest {
                         60.0, lon(i), null, if (i % 5 == 0) 10.0 else 50.0 + i) })
                     c.insertConnectors(ids.flatMap { i -> (0..2).map { j -> ChargerConnectorEntity(
                         "$i-$j", i.toString(), null, null,
-                        if (i % 3 == 0) "CHAdeMO" else "IEC_62196_T2", null, null, null, null, null
+                        if (i % 3 == 0) "CHAdeMO" else "IEC_62196_T2", null, null,
+                        if (i % 5 == 0) 10.0 else 50.0 + i, null, null
                     ) } })
                 }
                 val expectedFuel = (0 until 2000).filter { it % 5 != 0 }.map(Int::toString)

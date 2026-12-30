@@ -24,6 +24,21 @@ class ChargerMapTest {
     }
 
     @Test
+    fun labelsReflectProjectedPowerAndKeepUnknownPowerBlank() {
+        val item = charger("mixed", 40.0, -3.0).copy(operatorName = "Red Norte", maxPowerKw = 150.0)
+        assertTrue(listOf(item).toChargerGeoJson().contains("\"charger_label_power\":\"150 kW\""))
+        val filtered = listOf(item.copy(maxPowerKw = 22.0)).toChargerGeoJson()
+        assertTrue(filtered.contains("\"charger_label_operator\":\"RN · \",\"charger_label_power\":\"22 kW\""))
+        assertFalse(filtered.contains("150 kW"))
+        for (invalid in listOf(null, Double.NaN, Double.POSITIVE_INFINITY, -1.0)) {
+            assertTrue(listOf(item.copy(maxPowerKw = invalid)).toChargerGeoJson()
+                .contains("\"charger_label_operator\":\"RN\",\"charger_label_power\":\"\""))
+        }
+        assertTrue(listOf(item.copy(operatorName = null, maxPowerKw = null)).toChargerGeoJson()
+            .contains("\"charger_label_operator\":\"EV\",\"charger_label_power\":\"\""))
+    }
+
+    @Test
     fun geoJson_escapesStableInstallationIdWithoutGrowingTheBuilder() {
         val geoJson = listOf(charger("station-\"north\\west", latitude = 40.0, longitude = -3.0))
             .toChargerGeoJson()
